@@ -6,6 +6,9 @@ from pathlib import Path
 from model_tools.download import DEFAULT_MODELS_DIR, download_model, preview_download
 
 
+BYTES_PER_GB = 1_000_000_000
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name", help="Model alias or owner/model ID")
@@ -18,9 +21,9 @@ def main() -> None:
         files = preview_download(args.name, revision=args.revision, models_dir=args.models_dir)
         for file in sorted(files, key=lambda entry: entry.filename):
             status = "download" if file.will_download else "cached"
-            print(f"{status:8} {file.file_size:14,d} bytes  {file.filename}")
+            print(f"{status:8} {file.file_size:14,d} bytes ({file.file_size / BYTES_PER_GB:.3f} GB)  {file.filename}")
         remaining = sum(file.file_size for file in files if file.will_download)
-        print(f"{len(files)} files, {remaining:,} bytes to download")
+        print(f"{len(files)} files, {remaining:,} bytes ({remaining / BYTES_PER_GB:.3f} GB) to download")
         if files:
             print(f"Revision: {files[0].commit_hash}")
         return
