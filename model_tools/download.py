@@ -6,10 +6,12 @@ from pathlib import Path
 from huggingface_hub import snapshot_download
 from huggingface_hub.file_download import DryRunFileInfo
 
+from variable import variable
+
 from .registry import resolve_model_id
 
 
-DEFAULT_MODELS_DIR = Path(__file__).resolve().parents[1] / "models"
+DEFAULT_MODELS_DIR = variable.get_paths()["models_dir"]
 IGNORE_FILES = [".gitignore", "*/.gitignore"]
 
 
