@@ -13,26 +13,46 @@ from tempfile import TemporaryDirectory
 from variable import variable
 
 
-def quantize(source: Path, destination: Path) -> None:
+# These defaults match the FOEM paper authors' published GPTQModel quantization recipe.
+DEFAULT_CALIBRATION_SIZE = 256
+DEFAULT_BITS = 4
+DEFAULT_GROUP_SIZE = 128
+DEFAULT_ALPHA = 0.0
+DEFAULT_BETA = 0.2
+DEFAULT_BATCH_SIZE = 4
+
+
+def quantize(
+    source: Path,
+    destination: Path,
+    *,
+    calibration_size: int = DEFAULT_CALIBRATION_SIZE,
+    bits: int = DEFAULT_BITS,
+    group_size: int = DEFAULT_GROUP_SIZE,
+    alpha: float = DEFAULT_ALPHA,
+    beta: float = DEFAULT_BETA,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+) -> None:
     """Calibrate with the authors' ordered C4 sample and save a GPTQModel export."""
     from datasets import load_dataset
     from gptqmodel import FOEMConfig, GPTQModel, QuantizeConfig
 
+    if calibration_size < 1 or batch_size < 1:
+        raise ValueError("Calibration size and quantization batch size must both be positive")
+    config = QuantizeConfig(
+        bits=bits, group_size=group_size, foem=FOEMConfig(alpha=alpha, beta=beta, device="auto")
+    )
     rows = load_dataset(
         "allenai/c4",
         data_files="en/c4-train.00001-of-01024.json.gz",
         split="train",
         streaming=True,
     )
-    texts = [row["text"] for row in rows.take(256)]
-    if len(texts) != 256:
-        raise ValueError(f"Expected 256 calibration texts, received {len(texts)}")
-
-    config = QuantizeConfig(
-        bits=4, group_size=128, foem=FOEMConfig(alpha=0, beta=0.2, device="auto")
-    )
+    texts = [row["text"] for row in rows.take(calibration_size)]
+    if len(texts) != calibration_size:
+        raise ValueError(f"Expected {calibration_size} calibration texts, received {len(texts)}")
     model = GPTQModel.load(str(source), config)
-    model.quantize(texts, batch_size=4)
+    model.quantize(texts, batch_size=batch_size)
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as staging:
@@ -64,6 +84,19 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path,
                         help="New export directory, relative to models_dir or absolute")
     parser.add_argument("--eval-dataset", default="wikitext", help="lm-eval task name")
+    quant = parser.add_argument_group("quantization settings")
+    quant.add_argument("--calibration-size", type=int, default=DEFAULT_CALIBRATION_SIZE,
+                       help="Number of C4 calibration texts (default: %(default)s)")
+    quant.add_argument("--bits", type=int, default=DEFAULT_BITS,
+                       help="Weight bit width (default: %(default)s)")
+    quant.add_argument("--group-size", type=int, default=DEFAULT_GROUP_SIZE,
+                       help="Quantization group size (default: %(default)s)")
+    quant.add_argument("--alpha", type=float, default=DEFAULT_ALPHA,
+                       help="FOEM alpha coefficient (default: %(default)s)")
+    quant.add_argument("--beta", type=float, default=DEFAULT_BETA,
+                       help="FOEM beta coefficient (default: %(default)s)")
+    quant.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE,
+                       help="Quantization batch size (default: %(default)s)")
     args = parser.parse_args()
     if not (args.quantize or args.evaluate):
         parser.error("select --quantize, --evaluate, or both")
@@ -76,11 +109,15 @@ def main() -> None:
         parser.error(f"expected a local checkpoint containing config.json at {checkpoint}")
 
     if args.quantize:
-        output = args.output_dir or Path(f"{checkpoint.name}-foem-4bit")
+        output = args.output_dir or Path(f"{checkpoint.name}-foem-{args.bits}bit")
         destination = (root / output.expanduser()).resolve()
         if destination.exists() or checkpoint in destination.parents:
             parser.error(f"choose a new export directory outside the source checkpoint: {destination}")
-        quantize(checkpoint, destination)
+        quantize(
+            checkpoint, destination, calibration_size=args.calibration_size,
+            bits=args.bits, group_size=args.group_size, alpha=args.alpha,
+            beta=args.beta, batch_size=args.batch_size,
+        )
         checkpoint = destination
     if args.evaluate:
         evaluate(checkpoint, args.eval_dataset)
