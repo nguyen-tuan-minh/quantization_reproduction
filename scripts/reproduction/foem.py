@@ -61,15 +61,33 @@ def quantize(
         export.rename(destination)
 
 
-def evaluate(checkpoint: Path, dataset: str) -> None:
-    """Evaluate the saved checkpoint using the authors' lm-eval vLLM settings."""
-    # Replacing this process releases its CUDA context before vLLM starts.
+def evaluate(checkpoint: Path, dataset: str, backend: str = "auto") -> None:
+    """Evaluate on the visible Colab GPU using lm-eval."""
+    import torch
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("FOEM evaluation needs a GPU. Select a GPU runtime in Colab.")
+    major, minor = torch.cuda.get_device_capability(0)
+    if backend == "auto":
+        backend = "vllm" if major >= 8 else "hf"
+
+    dtype = "auto" if major >= 8 else "float16"
+    model_args = f"pretrained={checkpoint},dtype={dtype}"
+    if backend == "vllm":
+        model_args += ",tensor_parallel_size=1,gpu_memory_utilization=0.6"
+    elif backend == "hf":
+        model_args += ",gptqmodel=True"
+    else:
+        raise ValueError(f"Unknown evaluation backend: {backend}")
+
+    print(f"Evaluating {dataset} on {torch.cuda.get_device_name(0)} (SM {major}.{minor}) "
+          f"with backend={backend}, dtype={dtype}", flush=True)
+    # Replacing this process releases the quantizer's CUDA context before evaluation.
     os.execv(
         sys.executable,
         [
-            sys.executable, "-m", "lm_eval", "--model", "vllm",
-            "--model_args",
-            f"pretrained={checkpoint},tensor_parallel_size=1,dtype=auto,gpu_memory_utilization=0.6",
+            sys.executable, "-m", "lm_eval", "--model", backend,
+            "--model_args", model_args,
             "--tasks", dataset, "--batch_size", "auto",
         ],
     )
@@ -84,6 +102,8 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path,
                         help="New export directory, relative to models_dir or absolute")
     parser.add_argument("--eval-dataset", default="wikitext", help="lm-eval task name")
+    parser.add_argument("--eval-backend", choices=("auto", "hf", "vllm"), default="auto",
+                        help="lm-eval backend (auto: vLLM on Ampere or newer, HF on older GPUs)")
     quant = parser.add_argument_group("quantization settings")
     quant.add_argument("--calibration-size", type=int, default=DEFAULT_CALIBRATION_SIZE,
                        help="Number of C4 calibration texts (default: %(default)s)")
@@ -120,7 +140,7 @@ def main() -> None:
         )
         checkpoint = destination
     if args.evaluate:
-        evaluate(checkpoint, args.eval_dataset)
+        evaluate(checkpoint, args.eval_dataset, backend=args.eval_backend)
 
 
 if __name__ == "__main__":
