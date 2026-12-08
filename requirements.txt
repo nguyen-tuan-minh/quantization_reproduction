@@ -4,3 +4,5 @@ huggingface_hub>=1.1,<2
 transformers
 mamba-ssm[causal-conv1d]>=2
 gptqmodel
+datasets
+lm_eval[hf,vllm]
