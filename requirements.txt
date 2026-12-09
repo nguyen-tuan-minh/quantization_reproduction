@@ -1,8 +1,6 @@
-# For Colab with CUDA-enabled PyTorch already installed:
-# %pip install --no-build-isolation -r requirements.txt
-huggingface_hub>=1.1,<2
-transformers
-mamba-ssm[causal-conv1d]>=2
-gptqmodel
+# Shared dependencies for quantization experiments.
+# Install in Colab with %pip install -r requirements.txt
+transformers==4.41.2
 datasets
-lm_eval[hf,vllm]
+texttable
+toml
