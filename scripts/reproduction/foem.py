@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from git_tools.clone import clone_repo
 from variable import variable
 
 
@@ -26,6 +27,29 @@ SEQUENCE_LENGTH = 2048
 # Implementation choices: the runner takes one sequence at a time; we sample this C4 shard.
 DEFAULT_BATCH_SIZE = 1
 C4_SHARD = "hf://datasets/allenai/c4/en/c4-train.00000-of-01024.json.gz"
+FOEM_REPO = "https://github.com/Xingyu-Zheng/FOEM.git"
+FOEM_REVISION = "5e46fa29927528444e777441919aa9165ee52452"
+FOEM_CHECKOUT = variable.get_paths()["paper_code_dir"] / "FOEM"
+FOEM_SOURCE_DIR = FOEM_CHECKOUT / "LLM/weight-only"
+
+
+def resolve_foem_source_dir(download: bool) -> None:
+    """Locate the weight-only runner, downloading the reference checkout on request."""
+    repo = FOEM_CHECKOUT
+    runner = (FOEM_SOURCE_DIR / "llama_step.py").relative_to(repo)
+    if (repo / runner).is_file():
+        return
+    if not download:
+        raise FileNotFoundError(f"Missing {repo / runner}. Use --download-foem to clone FOEM.")
+    if repo.is_symlink() or (repo.exists() and (not repo.is_dir() or any(repo.iterdir()))):
+        raise FileExistsError(f"Missing {runner} in existing path {repo}. Check its contents.")
+
+    repo.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=repo.parent) as temp:
+        checkout = clone_repo(FOEM_REPO, Path(temp) / "FOEM", revision=FOEM_REVISION)
+        if not (checkout / runner).is_file():
+            raise FileNotFoundError(f"Downloaded revision {FOEM_REVISION} is missing {runner}")
+        checkout.rename(repo)
 
 
 def calibration_windows(tokenizer, count: int, seed: int):
@@ -69,9 +93,6 @@ def quantize(
     if destination.exists() or source.resolve() in destination.resolve().parents:
         raise ValueError(f"Choose a new output directory outside the source: {destination}")
 
-    upstream = variable.get_paths()["paper_code_dir"] / "FOEM/LLM/weight-only"
-    if not (upstream / "llama_step.py").is_file():
-        raise FileNotFoundError(f"Clone the official FOEM repository first: missing {upstream}")
     import torch
     from transformers import AutoTokenizer, LlamaForCausalLM
 
@@ -79,7 +100,7 @@ def quantize(
         raise RuntimeError("FOEM's weight-only runner requires a CUDA GPU")
 
     # Upstream uses sibling imports (gptq, quant, utils) and module-level CLI settings.
-    sys.path.insert(0, str(upstream))
+    sys.path.insert(0, str(FOEM_SOURCE_DIR))
     try:
         import llama_step
     finally:
@@ -116,6 +137,8 @@ def evaluate(checkpoint: Path, dataset: str, backend: str = "auto") -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quantize", action="store_true", help="Create a FOEM checkpoint")
+    parser.add_argument("--download-foem", action="store_true",
+                        help="Clone the pinned official FOEM source if missing")
     parser.add_argument("--evaluate", action="store_true", help="Evaluate a saved checkpoint")
     parser.add_argument("--model-dir", type=Path, required=True,
                         help="Local checkpoint, relative to models_dir or absolute")
@@ -146,6 +169,7 @@ def main() -> None:
     if args.evaluate:
         parser.error("evaluation is pending; use --quantize for this milestone")
 
+    resolve_foem_source_dir(args.download_foem)
     root = variable.get_paths()["models_dir"]
     source = (root / args.model_dir.expanduser()).resolve()
     output = args.output_dir or Path(f"{source.name}-foem-{args.bits}bit")
