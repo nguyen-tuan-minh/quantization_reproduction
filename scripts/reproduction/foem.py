@@ -7,12 +7,23 @@ Reference: https://github.com/Xingyu-Zheng/FOEM
 import argparse
 import json
 import random
+import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from git_tools.clone import clone_repo
 from variable import variable
+
+
+def load_foem_runner():
+    # Upstream uses sibling imports (gptq, quant, utils) and module-level CLI settings.
+    sys.path.insert(0, str(FOEM_SOURCE_DIR))
+    try:
+        import llama_step
+    finally:
+        sys.path.pop(0)
+    return llama_step
 
 
 # FOEM (AAAI 2026), §4 and Table 2, p. 28887: Llama 3 8B, 3-bit weight-only run.
@@ -99,12 +110,7 @@ def quantize(
     if not torch.cuda.is_available():
         raise RuntimeError("FOEM's weight-only runner requires a CUDA GPU")
 
-    # Upstream uses sibling imports (gptq, quant, utils) and module-level CLI settings.
-    sys.path.insert(0, str(FOEM_SOURCE_DIR))
-    try:
-        import llama_step
-    finally:
-        sys.path.pop(0)
+    llama_step = load_foem_runner()
     llama_step.args = argparse.Namespace(
         nsamples=calibration_size, wbits=bits, groupsize=group_size, percdamp=0.01,
         alpha=alpha, beta=beta, ours_v2=True, gptqv2=(alpha != 0), ours=False,
@@ -130,8 +136,48 @@ def quantize(
     print(f"Saved FOEM weights and tokenizer to {destination}")
 
 
-def evaluate(checkpoint: Path, dataset: str, backend: str = "auto") -> None:
-    pass
+def evaluate(checkpoint: Path, dataset: str, backend: str = "source") -> None:
+    """Score a local Transformers export with the source runner or lm-eval."""
+    if not (checkpoint / "config.json").is_file():
+        raise FileNotFoundError(f"Missing local model config in {checkpoint}")
+    import torch
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("Select a CUDA GPU runtime for evaluation")
+    if backend == "source":
+        if dataset not in ("wikitext", "wikitext2"):
+            raise ValueError("The source evaluator supports wikitext2")
+        from datasets import load_dataset
+        from transformers import AutoTokenizer, LlamaForCausalLM
+
+        runner = load_foem_runner()
+        tokenizer = AutoTokenizer.from_pretrained(checkpoint, local_files_only=True)
+        rows = load_dataset("Salesforce/wikitext", "wikitext-2-raw-v1", split="test")
+        encoded = tokenizer("\n\n".join(rows["text"]), return_tensors="pt")
+        windows = encoded.input_ids.numel() // SEQUENCE_LENGTH
+        if windows == 0:
+            raise ValueError("WikiText-2 did not yield a complete evaluation window")
+        model = LlamaForCausalLM.from_pretrained(checkpoint, torch_dtype="auto", local_files_only=True)
+        model.eval()
+        model.seqlen = SEQUENCE_LENGTH
+        runner.args = argparse.Namespace(nearest=False)
+        print(f"WikiText-2 token perplexity | {checkpoint} | {windows} windows of {SEQUENCE_LENGTH}")
+        runner.llama_eval(model, encoded, torch.device("cuda:0"))
+        return
+
+    major, _ = torch.cuda.get_device_capability(0)
+    if backend == "auto":
+        backend = "vllm" if major >= 8 else "hf"
+    dtype = "auto" if major >= 8 else "float16"
+    model_args = f"pretrained={checkpoint},dtype={dtype}"
+    if backend == "vllm":
+        model_args += ",tensor_parallel_size=1,gpu_memory_utilization=0.6"
+    elif backend != "hf":
+        raise ValueError(f"Unknown evaluation backend: {backend}")
+    task = "wikitext" if dataset == "wikitext2" else dataset
+    print(f"lm-eval | task={task} | backend={backend} | {checkpoint}", flush=True)
+    subprocess.run([sys.executable, "-m", "lm_eval", "--model", backend,
+                    "--model_args", model_args, "--tasks", task, "--batch_size", "auto"], check=True)
 
 
 def main() -> None:
@@ -144,9 +190,9 @@ def main() -> None:
                         help="Local checkpoint, relative to models_dir or absolute")
     parser.add_argument("--output-dir", type=Path,
                         help="New export directory, relative to models_dir or absolute")
-    parser.add_argument("--eval-dataset", default="wikitext", help="lm-eval task name")
-    parser.add_argument("--eval-backend", choices=("auto", "hf", "vllm"), default="auto",
-                        help="lm-eval backend (auto: vLLM on Ampere or newer, HF on older GPUs)")
+    parser.add_argument("--eval-dataset", default="wikitext", help="WikiText-2 for source evaluation, or an lm-eval task")
+    parser.add_argument("--eval-backend", choices=("source", "auto", "hf", "vllm"), default="source",
+                        help="Source token perplexity (default), or lm-eval with auto/hf/vllm")
     quant = parser.add_argument_group("quantization settings")
     quant.add_argument("--calibration-size", type=int, default=DEFAULT_CALIBRATION_SIZE,
                        help="Number of C4 calibration texts (default: %(default)s)")
@@ -166,16 +212,22 @@ def main() -> None:
         parser.error("select --quantize, --evaluate, or both")
     if args.output_dir is not None and not args.quantize:
         parser.error("--output-dir applies to --quantize")
-    if args.evaluate:
-        parser.error("evaluation is pending; use --quantize for this milestone")
+    if args.evaluate and args.eval_backend == "source" and args.eval_dataset not in ("wikitext", "wikitext2"):
+        parser.error("source evaluation supports --eval-dataset wikitext2")
 
-    resolve_foem_source_dir(args.download_foem)
+    if args.quantize or args.eval_backend == "source":
+        resolve_foem_source_dir(args.download_foem)
     root = variable.get_paths()["models_dir"]
-    source = (root / args.model_dir.expanduser()).resolve()
-    output = args.output_dir or Path(f"{source.name}-foem-{args.bits}bit")
-    quantize(source, (root / output.expanduser()).resolve(), calibration_size=args.calibration_size,
-             bits=args.bits, group_size=args.group_size, alpha=args.alpha, beta=args.beta,
-             batch_size=args.batch_size, seed=args.seed)
+    checkpoint = (root / args.model_dir.expanduser()).resolve()
+    if args.quantize:
+        output = args.output_dir or Path(f"{checkpoint.name}-foem-{args.bits}bit")
+        destination = (root / output.expanduser()).resolve()
+        quantize(checkpoint, destination, calibration_size=args.calibration_size,
+                 bits=args.bits, group_size=args.group_size, alpha=args.alpha, beta=args.beta,
+                 batch_size=args.batch_size, seed=args.seed)
+        checkpoint = destination
+    if args.evaluate:
+        evaluate(checkpoint, args.eval_dataset, args.eval_backend)
 
 
 if __name__ == "__main__":
