@@ -33,7 +33,8 @@ DEFAULT_BITS = 3
 DEFAULT_GROUP_SIZE = 128
 # Standalone FOEM disables GPTAQ. Section 4 specifies alpha=0.2 for GPTAQ.
 DEFAULT_ALPHA = 0.0
-DEFAULT_BETA = 0.1
+# Use the beta from the released Llama 3 8B launcher for this update rule.
+DEFAULT_BETA = 0.0003
 SEQUENCE_LENGTH = 2048
 
 # Implementation choices: the runner takes one sequence at a time; we sample this C4 shard.
