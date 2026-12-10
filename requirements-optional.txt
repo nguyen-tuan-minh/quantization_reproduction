@@ -1,0 +1,8 @@
+# Install in Colab with %pip install -r requirements-optional.txt
+-r requirements.txt
+
+# WikiText and other lm-eval tasks with --eval-backend hf.
+lm_eval[hf]
+
+# For vLLM evaluation, install lm_eval[vllm] in a separate evaluation environment.
+# For the Mamba-2 loader, install mamba-ssm[causal-conv1d]>=2 when needed.
