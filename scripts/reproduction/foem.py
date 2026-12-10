@@ -63,6 +63,18 @@ def resolve_foem_source_dir(download: bool) -> None:
         checkout.rename(repo)
 
 
+def load_foem_model(checkpoint: Path):
+    """Load CPU decoder layers and prepare the model-level RoPE for FOEM's CUDA pass."""
+    from transformers import LlamaForCausalLM
+
+    model = LlamaForCausalLM.from_pretrained(
+        checkpoint, torch_dtype="auto", low_cpu_mem_usage=True, local_files_only=True
+    )
+    model.model.rotary_emb.to("cuda:0")
+    model.seqlen = SEQUENCE_LENGTH
+    return model.eval()
+
+
 def calibration_windows(tokenizer, count: int, seed: int):
     """Sample fixed-length windows and retain their C4 document and token offsets."""
     from datasets import load_dataset
@@ -105,7 +117,7 @@ def quantize(
         raise ValueError(f"Choose a new output directory outside the source: {destination}")
 
     import torch
-    from transformers import AutoTokenizer, LlamaForCausalLM
+    from transformers import AutoTokenizer
 
     if not torch.cuda.is_available():
         raise RuntimeError("FOEM's weight-only runner requires a CUDA GPU")
@@ -118,9 +130,7 @@ def quantize(
     )
     tokenizer = AutoTokenizer.from_pretrained(source, local_files_only=True)
     batches, offsets = calibration_windows(tokenizer, calibration_size, seed)
-    model = LlamaForCausalLM.from_pretrained(source, torch_dtype="auto", local_files_only=True)
-    model.eval()
-    model.seqlen = SEQUENCE_LENGTH
+    model = load_foem_model(source)
     llama_step.llama_sequential(model, batches, torch.device("cuda:0"), str(source))
 
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -148,7 +158,7 @@ def evaluate(checkpoint: Path, dataset: str, backend: str = "source") -> None:
         if dataset not in ("wikitext", "wikitext2"):
             raise ValueError("The source evaluator supports wikitext2")
         from datasets import load_dataset
-        from transformers import AutoTokenizer, LlamaForCausalLM
+        from transformers import AutoTokenizer
 
         runner = load_foem_runner()
         tokenizer = AutoTokenizer.from_pretrained(checkpoint, local_files_only=True)
@@ -157,9 +167,7 @@ def evaluate(checkpoint: Path, dataset: str, backend: str = "source") -> None:
         windows = encoded.input_ids.numel() // SEQUENCE_LENGTH
         if windows == 0:
             raise ValueError("WikiText-2 did not yield a complete evaluation window")
-        model = LlamaForCausalLM.from_pretrained(checkpoint, torch_dtype="auto", local_files_only=True)
-        model.eval()
-        model.seqlen = SEQUENCE_LENGTH
+        model = load_foem_model(checkpoint)
         runner.args = argparse.Namespace(nearest=False)
         print(f"WikiText-2 token perplexity | {checkpoint} | {windows} windows of {SEQUENCE_LENGTH}")
         runner.llama_eval(model, encoded, torch.device("cuda:0"))

@@ -1,6 +1,11 @@
 # Shared dependencies for quantization experiments.
+# Supports Python 3.13.
 # Install in Colab with %pip install -r requirements.txt
-transformers==4.41.2
+
+transformers==4.45.2
+tokenizers==0.20.3
+huggingface-hub==0.36.2
 datasets
 texttable
 toml
+accelerate
