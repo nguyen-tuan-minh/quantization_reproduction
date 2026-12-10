@@ -8,8 +8,8 @@ from urllib.parse import urlsplit
 from variable import variable
 
 
-def clone_repo(repo: str, local_dir: Optional[Path] = None) -> Path:
-    """Clone repo and return its checkout path. An explicit local_dir is the full destination."""
+def clone_repo(repo: str, local_dir: Optional[Path] = None, *, revision: Optional[str] = None) -> Path:
+    """Clone repo into local_dir, optionally checking out a specific commit."""
     if local_dir is None:
         source_path = urlsplit(repo).path if "://" in repo else repo
         # Also handle Git's SSH shorthand, such as git@github.com:owner/FOEM.git.
@@ -19,5 +19,9 @@ def clone_repo(repo: str, local_dir: Optional[Path] = None) -> Path:
         local_dir = variable.get_paths()["paper_code_dir"] / name
 
     destination = Path(local_dir).expanduser().absolute()
-    subprocess.run(["git", "clone", "--", repo, str(destination)], check=True)
+    if not revision:
+        subprocess.run(["git", "clone", "--", repo, str(destination)], check=True)
+    else:
+        subprocess.run(["git", "clone", "--no-checkout", "--", repo, str(destination)], check=True)
+        subprocess.run(["git", "-C", str(destination), "checkout", "--detach", revision], check=True)
     return destination
