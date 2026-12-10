@@ -9,6 +9,7 @@ import json
 import random
 import subprocess
 import sys
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -68,11 +69,35 @@ def load_foem_model(checkpoint: Path):
     from transformers import LlamaForCausalLM
 
     model = LlamaForCausalLM.from_pretrained(
-        checkpoint, torch_dtype="auto", low_cpu_mem_usage=True, local_files_only=True
+        checkpoint, dtype="auto", local_files_only=True
     )
     model.model.rotary_emb.to("cuda:0")
     model.seqlen = SEQUENCE_LENGTH
     return model.eval()
+
+
+@contextmanager
+def foem_layer_replay(model):
+    """Supply the model's rotary embeddings during the upstream decoder-only passes."""
+    # All calibration and scoring windows use the same positions 0..seqlen-1.
+    embeddings = None
+
+    def capture_rotary(module, inputs, output):
+        nonlocal embeddings
+        embeddings = output
+
+    def supply_rotary(module, inputs, kwargs):
+        if kwargs.get("position_embeddings") is None:
+            if embeddings is None:
+                raise RuntimeError("FOEM replay started before rotary embeddings were computed")
+            kwargs["position_embeddings"] = embeddings
+        return inputs, kwargs
+
+    with ExitStack() as hooks:
+        hooks.enter_context(model.model.rotary_emb.register_forward_hook(capture_rotary))
+        for layer in model.model.layers:
+            hooks.enter_context(layer.register_forward_pre_hook(supply_rotary, with_kwargs=True))
+        yield
 
 
 def calibration_windows(tokenizer, count: int, seed: int):
@@ -131,7 +156,8 @@ def quantize(
     tokenizer = AutoTokenizer.from_pretrained(source, local_files_only=True)
     batches, offsets = calibration_windows(tokenizer, calibration_size, seed)
     model = load_foem_model(source)
-    llama_step.llama_sequential(model, batches, torch.device("cuda:0"), str(source))
+    with foem_layer_replay(model):
+        llama_step.llama_sequential(model, batches, torch.device("cuda:0"), str(source))
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as temp:
@@ -170,7 +196,8 @@ def evaluate(checkpoint: Path, dataset: str, backend: str = "source") -> None:
         model = load_foem_model(checkpoint)
         runner.args = argparse.Namespace(nearest=False)
         print(f"WikiText-2 token perplexity | {checkpoint} | {windows} windows of {SEQUENCE_LENGTH}")
-        runner.llama_eval(model, encoded, torch.device("cuda:0"))
+        with foem_layer_replay(model):
+            runner.llama_eval(model, encoded, torch.device("cuda:0"))
         return
 
     major, _ = torch.cuda.get_device_capability(0)
