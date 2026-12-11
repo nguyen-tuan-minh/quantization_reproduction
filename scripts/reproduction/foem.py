@@ -9,6 +9,7 @@ import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Optional
 
 from variable import variable
 
@@ -61,7 +62,9 @@ def quantize(
         export.rename(destination)
 
 
-def evaluate(checkpoint: Path, dataset: str, backend: str = "auto") -> None:
+def evaluate(
+    checkpoint: Path, dataset: str, backend: str = "auto", *, output_path: Optional[Path] = None
+) -> None:
     """Evaluate on the visible Colab GPU using lm-eval."""
     import torch
 
@@ -83,15 +86,15 @@ def evaluate(checkpoint: Path, dataset: str, backend: str = "auto") -> None:
 
     print(f"Evaluating {dataset} on {torch.cuda.get_device_name(0)} (SM {major}.{minor}) "
           f"with backend={backend}, dtype={dtype}", flush=True)
+    command = [
+        sys.executable, "-m", "lm_eval", "--model", backend,
+        "--model_args", model_args,
+        "--tasks", dataset, "--batch_size", "auto",
+    ]
+    if output_path is not None:
+        command.extend(["--output_path", str(output_path.expanduser())])
     # Replacing this process releases the quantizer's CUDA context before evaluation.
-    os.execv(
-        sys.executable,
-        [
-            sys.executable, "-m", "lm_eval", "--model", backend,
-            "--model_args", model_args,
-            "--tasks", dataset, "--batch_size", "auto",
-        ],
-    )
+    os.execv(sys.executable, command)
 
 
 def main() -> None:
@@ -103,6 +106,8 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path,
                         help="New export directory, relative to models_dir or absolute")
     parser.add_argument("--eval-dataset", default="wikitext", help="lm-eval task name")
+    parser.add_argument("--eval-output-path", type=Path,
+                        help="Save lm-eval results to this file or directory")
     parser.add_argument("--eval-backend", choices=("auto", "hf", "vllm"), default="auto",
                         help="lm-eval backend (auto: vLLM on Ampere or newer, HF on older GPUs)")
     quant = parser.add_argument_group("quantization settings")
@@ -123,6 +128,8 @@ def main() -> None:
         parser.error("select --quantize, --evaluate, or both")
     if args.output_dir is not None and not args.quantize:
         parser.error("--output-dir applies to --quantize")
+    if args.eval_output_path is not None and not args.evaluate:
+        parser.error("--eval-output-path applies to --evaluate")
 
     root = variable.get_paths()["models_dir"]
     checkpoint = (root / args.model_dir.expanduser()).resolve()
@@ -141,7 +148,8 @@ def main() -> None:
         )
         checkpoint = destination
     if args.evaluate:
-        evaluate(checkpoint, args.eval_dataset, backend=args.eval_backend)
+        evaluate(checkpoint, args.eval_dataset, backend=args.eval_backend,
+                 output_path=args.eval_output_path)
 
 
 if __name__ == "__main__":
