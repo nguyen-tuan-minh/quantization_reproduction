@@ -13,12 +13,12 @@ from tempfile import TemporaryDirectory
 from variable import variable
 
 
-# These defaults match the FOEM paper authors' published GPTQModel quantization recipe.
-DEFAULT_CALIBRATION_SIZE = 256
+# Calibration sample count and beta follow the FOEM paper (§4).
+DEFAULT_CALIBRATION_SIZE = 128
 DEFAULT_BITS = 4
 DEFAULT_GROUP_SIZE = 128
 DEFAULT_ALPHA = 0.0
-DEFAULT_BETA = 0.2
+DEFAULT_BETA = 0.1
 DEFAULT_BATCH_SIZE = 4
 
 
