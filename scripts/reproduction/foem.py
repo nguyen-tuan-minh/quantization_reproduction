@@ -73,10 +73,11 @@ def evaluate(checkpoint: Path, dataset: str, backend: str = "auto") -> None:
 
     dtype = "auto" if major >= 8 else "float16"
     model_args = f"pretrained={checkpoint},dtype={dtype}"
-    if backend == "vllm":
+    if backend == "hf":
+        # With parallelization off, an explicit map makes lm-eval pass None.
+        model_args += ",gptqmodel=True,parallelize=False,device_map=auto"
+    elif backend == "vllm":
         model_args += ",tensor_parallel_size=1,gpu_memory_utilization=0.6"
-    elif backend == "hf":
-        model_args += ",gptqmodel=True"
     else:
         raise ValueError(f"Unknown evaluation backend: {backend}")
 
