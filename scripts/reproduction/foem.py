@@ -35,7 +35,7 @@ def quantize(
 ) -> None:
     """Calibrate with the authors' ordered C4 sample and save a GPTQModel export."""
     from datasets import load_dataset
-    from gptqmodel import FOEMConfig, GPTQModel, QuantizeConfig
+    from gptqmodel import CalibrationConfig, FOEMConfig, GPTQModel, QuantizeConfig
 
     if calibration_size < 1 or batch_size < 1:
         raise ValueError("Calibration size and quantization batch size must both be positive")
@@ -52,7 +52,7 @@ def quantize(
     if len(texts) != calibration_size:
         raise ValueError(f"Expected {calibration_size} calibration texts, received {len(texts)}")
     model = GPTQModel.load(str(source), config)
-    model.quantize(texts, batch_size=batch_size)
+    model.quantize(CalibrationConfig(dataset=texts, batch_size=batch_size))
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as staging:
