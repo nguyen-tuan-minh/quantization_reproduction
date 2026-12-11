@@ -78,7 +78,8 @@ def evaluate(
     model_args = f"pretrained={checkpoint},dtype={dtype}"
     if backend == "hf":
         # With parallelization off, an explicit map makes lm-eval pass None.
-        model_args += ",gptqmodel=True,parallelize=False,device_map=auto"
+        # lm-eval consumes dtype itself, so pass the loader dtype separately.
+        model_args += f",gptqmodel=True,parallelize=False,device_map=auto,torch_dtype={dtype}"
     elif backend == "vllm":
         model_args += ",tensor_parallel_size=1,gpu_memory_utilization=0.6"
     else:
