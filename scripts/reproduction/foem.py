@@ -86,7 +86,8 @@ def quantize(
 
 
 def evaluate(
-    checkpoint: Path, dataset: str, backend: str = "auto", *, output_path: Optional[Path] = None
+    checkpoint: Path, dataset: str, backend: str = "auto", *,
+    output_path: Optional[Path] = None, batch_size: str = "auto",
 ) -> None:
     """Evaluate on the visible Colab GPU using lm-eval."""
     import torch
@@ -113,7 +114,7 @@ def evaluate(
     command = [
         sys.executable, "-m", "lm_eval", "--model", backend,
         "--model_args", model_args,
-        "--tasks", dataset, "--batch_size", "auto",
+        "--tasks", dataset, "--batch_size", batch_size,
     ]
     if output_path is not None:
         output_path = output_path.expanduser()
@@ -162,6 +163,8 @@ def main() -> None:
     parser.add_argument("--eval-dataset", default="wikitext", help="lm-eval task name")
     parser.add_argument("--eval-output-path", type=Path,
                         help="Save lm-eval results to this file or directory")
+    parser.add_argument("--evaluation-batch-size", default="auto",
+                        help="lm-eval batch size, for example 4 or auto (default: %(default)s)")
     parser.add_argument("--eval-backend", choices=("auto", "hf", "vllm"), default="auto",
                         help="lm-eval backend (auto: vLLM on Ampere or newer, HF on older GPUs)")
     quant = parser.add_argument_group("quantization settings")
@@ -180,7 +183,7 @@ def main() -> None:
     quant.add_argument("--beta", type=float, default=DEFAULT_BETA,
                        help="FOEM beta coefficient (default: %(default)s)")
     quant.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE,
-                       help="Quantization batch size (default: %(default)s)")
+                       help="Calibration windows per batch during quantization (default: %(default)s)")
     args = parser.parse_args()
     if not (args.quantize or args.evaluate):
         parser.error("select --quantize, --evaluate, or both")
@@ -208,7 +211,7 @@ def main() -> None:
         checkpoint = destination
     if args.evaluate:
         evaluate(checkpoint, args.eval_dataset, backend=args.eval_backend,
-                 output_path=args.eval_output_path)
+                 output_path=args.eval_output_path, batch_size=args.evaluation_batch_size)
 
 
 if __name__ == "__main__":
