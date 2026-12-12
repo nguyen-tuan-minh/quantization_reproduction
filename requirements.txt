@@ -1,6 +1,9 @@
-# For Colab with CUDA-enabled PyTorch already installed:
-# %pip install --no-build-isolation -r requirements.txt
-huggingface_hub>=1.1,<2
-transformers
-mamba-ssm[causal-conv1d]>=2
-gptqmodel
+# Shared dependencies for quantization experiments.
+# Install in Colab with %pip install -r requirements.txt
+
+gptqmodel==7.14.0
+# GPTQModel 7.14 imports the Tokenicer class, which Tokenicer 0.1.2 no longer exports.
+tokenicer==0.0.29
+transformers>=5.23.0,<5.24
+huggingface-hub>=1.31.0,<3
+datasets>=5.1.0
