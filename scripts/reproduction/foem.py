@@ -63,6 +63,8 @@ def quantize(
         model.save(str(export))
         settings = {
             "shard": C4_CALIBRATION_SHARD,
+            "sampling": "joined_corpus",
+            "corpus_document_limit": None,
             "seed": calibration_seed,
             "sequence_length": CALIBRATION_SEQUENCE_LENGTH,
             "batch_size": batch_size,

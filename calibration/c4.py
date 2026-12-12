@@ -1,6 +1,9 @@
-"""Sample fixed-length calibration windows from a C4 training shard."""
+"""Sample calibration windows from a joined corpus of C4 documents."""
 
 import random
+from typing import Optional
+
+from . import sample_joined_windows
 
 
 def sample_c4_windows(
@@ -10,25 +13,31 @@ def sample_c4_windows(
     *,
     shard: str = "hf://datasets/allenai/c4/en/c4-train.00001-of-01024.json.gz",
     sequence_length: int = 2048,
+    corpus_documents: Optional[int] = None,
 ):
-    """Return GPTQModel token rows and their source document and token offsets."""
+    """Sample fixed-length token windows from a C4 training shard.
+
+    When `corpus_documents` is None, use every document in shard order.
+    Otherwise, use `seed` to select up to that many documents without replacement.
+    Join the selected texts with two newlines and tokenize the result once.
+
+    Draw `count` start offsets with replacement from the joined token stream
+    and take `sequence_length` tokens at each offset. A window may span document
+    boundaries, and two windows may overlap or start at the same offset.
+
+    Return a pair of lists. Each token row contains `input_ids`, and the
+    corresponding metadata entry contains its zero-based `token_offset`
+    in the joined token stream.
+    """
     from datasets import load_dataset
 
-    if sequence_length < 1:
-        raise ValueError("Calibration sequence length must be positive")
+    if corpus_documents is not None and corpus_documents < 1:
+        raise ValueError("C4 corpus document count must be positive")
     rows = load_dataset("json", data_files=shard, split="train")
     rng = random.Random(seed)
-    documents = list(range(len(rows)))
-    rng.shuffle(documents)
-    samples, offsets = [], []
-    for document in documents:
-        tokens = tokenizer(rows[document]["text"], truncation=False, verbose=False)["input_ids"]
-        last_start = len(tokens) - sequence_length
-        if last_start < 0:
-            continue
-        start = rng.randint(0, last_start)
-        samples.append({"input_ids": tokens[start:start + sequence_length]})
-        offsets.append({"document": document, "token_offset": start})
-        if len(samples) == count:
-            return samples, offsets
-    raise ValueError(f"Expected {count} eligible C4 documents, found {len(samples)}")
+    if corpus_documents is None:
+        texts = rows["text"]
+    else:
+        documents = rng.sample(range(len(rows)), min(corpus_documents, len(rows)))
+        texts = (rows[document]["text"] for document in documents)
+    return sample_joined_windows(tokenizer, texts, count, rng, sequence_length)
