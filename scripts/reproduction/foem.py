@@ -28,6 +28,7 @@ DEFAULT_GROUP_SIZE = 128
 DEFAULT_ALPHA = 0.0
 DEFAULT_BETA = 0.1
 DEFAULT_BATCH_SIZE = 4
+DEFAULT_CORPUS_DOCUMENTS = 1024
 QUANTIZATION_SETTING_FILENAME = "quantization_setting.json"
 
 
@@ -42,12 +43,15 @@ def quantize(
     beta: float = DEFAULT_BETA,
     batch_size: int = DEFAULT_BATCH_SIZE,
     calibration_seed: int = DEFAULT_CALIBRATION_SEED,
+    corpus_documents: Optional[int] = DEFAULT_CORPUS_DOCUMENTS,
 ) -> None:
     """Calibrate on seeded C4 token windows and save a GPTQModel export."""
     from gptqmodel import CalibrationConfig, FOEMConfig, GPTQModel, QuantizeConfig
 
     if calibration_size < 1 or batch_size < 1:
         raise ValueError("Calibration size and quantization batch size must both be positive")
+    if corpus_documents is not None and corpus_documents < 1:
+        raise ValueError("C4 corpus document count must be positive")
     config = QuantizeConfig(
         bits=bits, group_size=group_size, foem=FOEMConfig(alpha=alpha, beta=beta, device="auto")
     )
@@ -55,6 +59,7 @@ def quantize(
     samples, offsets = sample_c4_windows(
         model.tokenizer, calibration_size, calibration_seed,
         shard=C4_CALIBRATION_SHARD, sequence_length=CALIBRATION_SEQUENCE_LENGTH,
+        corpus_documents=corpus_documents,
     )
     print(f"Calibration: {len(samples)} C4 windows of {CALIBRATION_SEQUENCE_LENGTH} tokens "
           f"(seed {calibration_seed}, batch size {batch_size})", flush=True)
@@ -75,7 +80,7 @@ def quantize(
             "calibration_setting": {
                 "shard": C4_CALIBRATION_SHARD,
                 "sampling": "joined_corpus",
-                "corpus_document_limit": None,
+                "corpus_document_limit": corpus_documents,
                 "seed": calibration_seed,
                 "sequence_length": CALIBRATION_SEQUENCE_LENGTH,
                 "batch_size": batch_size,
@@ -171,6 +176,8 @@ def main() -> None:
     quant = parser.add_argument_group("quantization settings")
     quant.add_argument("--calibration-size", type=int, default=DEFAULT_CALIBRATION_SIZE,
                        help="Number of C4 calibration windows (default: %(default)s)")
+    quant.add_argument("--corpus-documents", type=int, default=DEFAULT_CORPUS_DOCUMENTS,
+                       help="Maximum C4 documents in the calibration corpus (default: %(default)s)")
     quant.add_argument("--calibration-seed", type=int, default=DEFAULT_CALIBRATION_SEED,
                        help="Seed for C4 document and window sampling (default: %(default)s)")
     quant.add_argument("--bits", type=int, default=DEFAULT_BITS,
@@ -205,6 +212,7 @@ def main() -> None:
             checkpoint, destination, calibration_size=args.calibration_size,
             bits=args.bits, group_size=args.group_size, alpha=args.alpha,
             beta=args.beta, batch_size=args.batch_size, calibration_seed=args.calibration_seed,
+            corpus_documents=args.corpus_documents,
         )
         checkpoint = destination
     if args.evaluate:

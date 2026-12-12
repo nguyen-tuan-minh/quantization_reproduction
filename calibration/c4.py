@@ -13,7 +13,7 @@ def sample_c4_windows(
     *,
     shard: str = "hf://datasets/allenai/c4/en/c4-train.00001-of-01024.json.gz",
     sequence_length: int = 2048,
-    corpus_documents: Optional[int] = None,
+    corpus_documents: Optional[int] = 1024,
 ):
     """Sample fixed-length token windows from a C4 training shard.
 
