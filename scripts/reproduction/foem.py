@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from typing import Optional
 
 from calibration.c4 import sample_c4_windows
+from evaluation.lm_eval import add_evaluation_arguments
 from variable import variable
 
 
@@ -160,13 +161,7 @@ def main() -> None:
                         help="Local checkpoint, relative to models_dir or absolute")
     parser.add_argument("--output-dir", type=Path,
                         help="New export directory, relative to models_dir or absolute")
-    parser.add_argument("--eval-dataset", default="wikitext", help="lm-eval task name")
-    parser.add_argument("--eval-output-path", type=Path,
-                        help="Save lm-eval results to this file or directory")
-    parser.add_argument("--evaluation-batch-size", default="auto",
-                        help="lm-eval batch size, for example 4 or auto (default: %(default)s)")
-    parser.add_argument("--eval-backend", choices=("auto", "hf", "vllm"), default="auto",
-                        help="lm-eval backend (auto: vLLM on Ampere or newer, HF on older GPUs)")
+    add_evaluation_arguments(parser)
     quant = parser.add_argument_group("quantization settings")
     quant.add_argument("--calibration-size", type=int, default=DEFAULT_CALIBRATION_SIZE,
                        help="Number of C4 calibration windows (default: %(default)s)")
@@ -211,7 +206,7 @@ def main() -> None:
         checkpoint = destination
     if args.evaluate:
         evaluate(checkpoint, args.eval_dataset, backend=args.eval_backend,
-                 output_path=args.eval_output_path, batch_size=args.evaluation_batch_size)
+                 output_path=args.eval_output_path, batch_size=args.eval_batch_size)
 
 
 if __name__ == "__main__":
