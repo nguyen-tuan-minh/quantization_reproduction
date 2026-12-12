@@ -7,12 +7,12 @@ Reference: https://github.com/Xingyu-Zheng/FOEM
 import argparse
 import json
 import os
-import random
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Optional
 
+from calibration.c4 import sample_c4_windows
 from variable import variable
 
 
@@ -26,28 +26,6 @@ DEFAULT_GROUP_SIZE = 128
 DEFAULT_ALPHA = 0.0
 DEFAULT_BETA = 0.1
 DEFAULT_BATCH_SIZE = 4
-
-
-def sample_c4_windows(tokenizer, count: int, seed: int):
-    """Return GPTQModel token rows and their source document and token offsets."""
-    from datasets import load_dataset
-
-    rows = load_dataset("json", data_files=C4_CALIBRATION_SHARD, split="train")
-    rng = random.Random(seed)
-    documents = list(range(len(rows)))
-    rng.shuffle(documents)
-    samples, offsets = [], []
-    for document in documents:
-        tokens = tokenizer(rows[document]["text"], truncation=False, verbose=False)["input_ids"]
-        last_start = len(tokens) - CALIBRATION_SEQUENCE_LENGTH
-        if last_start < 0:
-            continue
-        start = rng.randint(0, last_start)
-        samples.append({"input_ids": tokens[start:start + CALIBRATION_SEQUENCE_LENGTH]})
-        offsets.append({"document": document, "token_offset": start})
-        if len(samples) == count:
-            return samples, offsets
-    raise ValueError(f"Expected {count} eligible C4 documents, found {len(samples)}")
 
 
 def quantize(
@@ -71,7 +49,10 @@ def quantize(
         bits=bits, group_size=group_size, foem=FOEMConfig(alpha=alpha, beta=beta, device="auto")
     )
     model = GPTQModel.load(str(source), config)
-    samples, offsets = sample_c4_windows(model.tokenizer, calibration_size, calibration_seed)
+    samples, offsets = sample_c4_windows(
+        model.tokenizer, calibration_size, calibration_seed,
+        shard=C4_CALIBRATION_SHARD, sequence_length=CALIBRATION_SEQUENCE_LENGTH,
+    )
     print(f"Calibration: {len(samples)} C4 windows of {CALIBRATION_SEQUENCE_LENGTH} tokens "
           f"(seed {calibration_seed}, batch size {batch_size})", flush=True)
     model.quantize(CalibrationConfig(dataset=samples, batch_size=batch_size))
