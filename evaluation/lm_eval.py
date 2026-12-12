@@ -4,23 +4,53 @@ import json
 import os
 import subprocess
 import sys
-from argparse import ArgumentParser
+from argparse import ArgumentParser, Namespace
 from glob import escape
+from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Optional
 
+from variable import variable
 
-def add_evaluation_arguments(parser: ArgumentParser) -> None:
-    """Register lm-eval options on a reproduction script's parser."""
-    evaluation = parser.add_argument_group("evaluation settings")
-    evaluation.add_argument("--eval-dataset", default="wikitext", help="lm-eval task name")
-    evaluation.add_argument("--eval-output-path", type=Path,
-                            help="Save lm-eval results to this file or directory")
-    evaluation.add_argument("--eval-batch-size", default="auto",
-                            help="lm-eval batch size, for example 4 or auto (default: %(default)s)")
-    evaluation.add_argument("--eval-backend", choices=("auto", "hf", "vllm"), default="auto",
-                            help="lm-eval backend (auto: vLLM on Ampere or newer, HF on older GPUs)")
+
+QUANTIZATION_SETTING_FILENAME = variable.get_const()["quantization_setting_filename"]
+
+
+class EvaluationArgumentHandler:
+    """Register and validate the shared lm-eval command-line options."""
+
+    def add_arguments(self, parser: ArgumentParser) -> None:
+        self.parser = parser
+        evaluation = parser.add_argument_group("evaluation settings")
+        evaluation.add_argument("--eval-dataset", default="wikitext", help="lm-eval task name")
+        evaluation.add_argument("--eval-output-path", type=Path,
+                                help="Save lm-eval results to this file or directory")
+        evaluation.add_argument("--eval-batch-size", default="auto",
+                                help="lm-eval batch size, for example 4 or auto (default: %(default)s)")
+        evaluation.add_argument("--eval-backend", choices=("auto", "hf", "vllm"), default="auto",
+                                help="lm-eval backend (auto: vLLM on Ampere or newer, HF on older GPUs)")
+
+    def validate(self, args: Namespace, *, evaluating: bool = True) -> None:
+        """Report invalid evaluation options through the script's parser."""
+        if args.eval_output_path is not None and not evaluating:
+            self.parser.error("--eval-output-path requires evaluation")
+        if not args.eval_dataset.strip():
+            self.parser.error("--eval-dataset must contain a task name")
+
+        batch_size = args.eval_batch_size
+        if batch_size == "auto":
+            return
+        try:
+            if batch_size.startswith("auto:"):
+                schedule = float(batch_size.removeprefix("auto:"))
+                valid = isfinite(schedule) and schedule > 0
+            else:
+                valid = int(batch_size) > 0
+        except ValueError:
+            valid = False
+        if not valid:
+            self.parser.error("--eval-batch-size must be a positive integer, auto, or auto:<positive schedule>")
 
 
 def evaluate(
@@ -31,12 +61,11 @@ def evaluate(
     output_path: Optional[Path] = None,
     batch_size: str = "auto",
     gptqmodel: bool = False,
-    settings_path: Optional[Path] = None,
 ) -> None:
     """Evaluate a local checkpoint on the visible GPU using lm-eval.
 
-    Set `gptqmodel` to use GPTQModel with the HF backend. When an output path
-    and an existing settings file are supplied, append those settings as `extra`.
+    Set `gptqmodel` to use GPTQModel with the HF backend. When saving a report,
+    append the checkpoint's quantization settings as `extra` if available.
     """
     import torch
 
@@ -68,7 +97,8 @@ def evaluate(
     if output_path is not None:
         output_path = output_path.expanduser()
         command.extend(["--output_path", str(output_path)])
-    if output_path is None or settings_path is None or not settings_path.is_file():
+    settings_path = checkpoint / QUANTIZATION_SETTING_FILENAME
+    if output_path is None or not settings_path.is_file():
         return os.execv(sys.executable, command)
 
     settings = json.loads(settings_path.read_text(encoding="utf-8"))
