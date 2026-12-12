@@ -7,7 +7,9 @@ Reference: https://github.com/Xingyu-Zheng/FOEM
 import argparse
 import json
 import os
+import subprocess
 import sys
+from glob import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Optional
@@ -26,6 +28,7 @@ DEFAULT_GROUP_SIZE = 128
 DEFAULT_ALPHA = 0.0
 DEFAULT_BETA = 0.1
 DEFAULT_BATCH_SIZE = 4
+QUANTIZATION_SETTING_FILENAME = "quantization_setting.json"
 
 
 def quantize(
@@ -62,15 +65,25 @@ def quantize(
         export = Path(staging) / "model"
         model.save(str(export))
         settings = {
-            "shard": C4_CALIBRATION_SHARD,
-            "sampling": "joined_corpus",
-            "corpus_document_limit": None,
-            "seed": calibration_seed,
-            "sequence_length": CALIBRATION_SEQUENCE_LENGTH,
-            "batch_size": batch_size,
-            "samples": offsets,
+            "quantization_setting": {
+                "method": "foem",
+                "bits": bits,
+                "group_size": group_size,
+                "alpha": alpha,
+                "beta": beta,
+            },
+            "calibration_setting": {
+                "shard": C4_CALIBRATION_SHARD,
+                "sampling": "joined_corpus",
+                "corpus_document_limit": None,
+                "seed": calibration_seed,
+                "sequence_length": CALIBRATION_SEQUENCE_LENGTH,
+                "batch_size": batch_size,
+                "calibration_size": len(samples),
+                "samples": offsets,
+            },
         }
-        (export / "foem_calibration.json").write_text(
+        (export / QUANTIZATION_SETTING_FILENAME).write_text(
             json.dumps(settings, indent=2) + "\n", encoding="utf-8"
         )
         export.rename(destination)
@@ -107,9 +120,39 @@ def evaluate(
         "--tasks", dataset, "--batch_size", "auto",
     ]
     if output_path is not None:
-        command.extend(["--output_path", str(output_path.expanduser())])
-    # Replacing this process releases the quantizer's CUDA context before evaluation.
-    os.execv(sys.executable, command)
+        output_path = output_path.expanduser()
+        command.extend(["--output_path", str(output_path)])
+    settings_path = checkpoint / QUANTIZATION_SETTING_FILENAME
+    if output_path is None or not settings_path.is_file():
+        return os.execv(sys.executable, command)
+
+    settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    if output_path.suffix == ".json":
+        output_dir = output_path.parent
+        pattern = f"{escape(output_path.stem)}_*.json"
+    else:
+        output_dir = output_path
+        pattern = "*/results_*.json"
+
+    existing_reports = set(output_dir.glob(pattern))
+    # Release cached CUDA allocations while this process waits for lm-eval.
+    torch.cuda.empty_cache()
+    process = subprocess.run(command)
+    if process.returncode:
+        raise SystemExit(process.returncode)
+
+    new_reports = set(output_dir.glob(pattern)) - existing_reports
+    if len(new_reports) != 1:
+        raise RuntimeError(f"Expected one new lm-eval JSON report, found {len(new_reports)}")
+    report = new_reports.pop()
+    results = json.loads(report.read_text(encoding="utf-8"))
+    results.pop("extra", None)
+    results["extra"] = settings
+    with TemporaryDirectory(dir=report.parent) as staging:
+        updated = Path(staging) / report.name
+        updated.write_text(json.dumps(results, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        updated.replace(report)
+    print(f"Saved evaluation results to {report}")
 
 
 def main() -> None:
