@@ -32,5 +32,15 @@ class Variable:
             paths[key] = self.project_root / Path(value).expanduser()
         return paths
 
+    def get_const(self) -> dict:
+        """Return shared constants from variables/const.json."""
+        constants = self.get("const")
+        key = "quantization_setting_filename"
+        if key in constants:
+            value = constants[key]
+            if not isinstance(value, str) or not value.strip() or value == ".." or Path(value).name != value:
+                raise ValueError(f"Expected a filename for {key!r} in variables/const.json")
+        return constants
+
 
 variable = Variable()
