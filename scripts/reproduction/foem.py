@@ -1,11 +1,13 @@
-"""Run the authors' GPTQModel FOEM recipe on a local checkpoint.
+"""Quantize and evaluate a local checkpoint with GPTQModel FOEM.
 
 From the repository root: python -m scripts.reproduction.foem --help
 Reference: https://github.com/Xingyu-Zheng/FOEM
 """
 
 import argparse
+import json
 import os
+import random
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,13 +16,38 @@ from typing import Optional
 from variable import variable
 
 
-# Calibration sample count and beta follow the FOEM paper (§4).
+# Calibration window count, length, and beta follow the FOEM paper (§4).
 DEFAULT_CALIBRATION_SIZE = 128
+CALIBRATION_SEQUENCE_LENGTH = 2048
+DEFAULT_CALIBRATION_SEED = 0
+C4_CALIBRATION_SHARD = "hf://datasets/allenai/c4/en/c4-train.00001-of-01024.json.gz"
 DEFAULT_BITS = 4
 DEFAULT_GROUP_SIZE = 128
 DEFAULT_ALPHA = 0.0
 DEFAULT_BETA = 0.1
 DEFAULT_BATCH_SIZE = 4
+
+
+def sample_c4_windows(tokenizer, count: int, seed: int):
+    """Return GPTQModel token rows and their source document and token offsets."""
+    from datasets import load_dataset
+
+    rows = load_dataset("json", data_files=C4_CALIBRATION_SHARD, split="train")
+    rng = random.Random(seed)
+    documents = list(range(len(rows)))
+    rng.shuffle(documents)
+    samples, offsets = [], []
+    for document in documents:
+        tokens = tokenizer(rows[document]["text"], truncation=False, verbose=False)["input_ids"]
+        last_start = len(tokens) - CALIBRATION_SEQUENCE_LENGTH
+        if last_start < 0:
+            continue
+        start = rng.randint(0, last_start)
+        samples.append({"input_ids": tokens[start:start + CALIBRATION_SEQUENCE_LENGTH]})
+        offsets.append({"document": document, "token_offset": start})
+        if len(samples) == count:
+            return samples, offsets
+    raise ValueError(f"Expected {count} eligible C4 documents, found {len(samples)}")
 
 
 def quantize(
@@ -33,9 +60,9 @@ def quantize(
     alpha: float = DEFAULT_ALPHA,
     beta: float = DEFAULT_BETA,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    calibration_seed: int = DEFAULT_CALIBRATION_SEED,
 ) -> None:
-    """Calibrate with the authors' ordered C4 sample and save a GPTQModel export."""
-    from datasets import load_dataset
+    """Calibrate on seeded C4 token windows and save a GPTQModel export."""
     from gptqmodel import CalibrationConfig, FOEMConfig, GPTQModel, QuantizeConfig
 
     if calibration_size < 1 or batch_size < 1:
@@ -43,22 +70,26 @@ def quantize(
     config = QuantizeConfig(
         bits=bits, group_size=group_size, foem=FOEMConfig(alpha=alpha, beta=beta, device="auto")
     )
-    rows = load_dataset(
-        "allenai/c4",
-        data_files="en/c4-train.00001-of-01024.json.gz",
-        split="train",
-        streaming=True,
-    )
-    texts = [row["text"] for row in rows.take(calibration_size)]
-    if len(texts) != calibration_size:
-        raise ValueError(f"Expected {calibration_size} calibration texts, received {len(texts)}")
     model = GPTQModel.load(str(source), config)
-    model.quantize(CalibrationConfig(dataset=texts, batch_size=batch_size))
+    samples, offsets = sample_c4_windows(model.tokenizer, calibration_size, calibration_seed)
+    print(f"Calibration: {len(samples)} C4 windows of {CALIBRATION_SEQUENCE_LENGTH} tokens "
+          f"(seed {calibration_seed}, batch size {batch_size})", flush=True)
+    model.quantize(CalibrationConfig(dataset=samples, batch_size=batch_size))
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as staging:
         export = Path(staging) / "model"
         model.save(str(export))
+        settings = {
+            "shard": C4_CALIBRATION_SHARD,
+            "seed": calibration_seed,
+            "sequence_length": CALIBRATION_SEQUENCE_LENGTH,
+            "batch_size": batch_size,
+            "samples": offsets,
+        }
+        (export / "foem_calibration.json").write_text(
+            json.dumps(settings, indent=2) + "\n", encoding="utf-8"
+        )
         export.rename(destination)
 
 
@@ -113,7 +144,9 @@ def main() -> None:
                         help="lm-eval backend (auto: vLLM on Ampere or newer, HF on older GPUs)")
     quant = parser.add_argument_group("quantization settings")
     quant.add_argument("--calibration-size", type=int, default=DEFAULT_CALIBRATION_SIZE,
-                       help="Number of C4 calibration texts (default: %(default)s)")
+                       help="Number of C4 calibration windows (default: %(default)s)")
+    quant.add_argument("--calibration-seed", type=int, default=DEFAULT_CALIBRATION_SEED,
+                       help="Seed for C4 document and window sampling (default: %(default)s)")
     quant.add_argument("--bits", type=int, default=DEFAULT_BITS,
                        help="Weight bit width (default: %(default)s)")
     quant.add_argument("--group-size", type=int, default=DEFAULT_GROUP_SIZE,
@@ -145,7 +178,7 @@ def main() -> None:
         quantize(
             checkpoint, destination, calibration_size=args.calibration_size,
             bits=args.bits, group_size=args.group_size, alpha=args.alpha,
-            beta=args.beta, batch_size=args.batch_size,
+            beta=args.beta, batch_size=args.batch_size, calibration_seed=args.calibration_seed,
         )
         checkpoint = destination
     if args.evaluate:
