@@ -56,7 +56,7 @@ def quantize(
         bits=bits, group_size=group_size, foem=FOEMConfig(alpha=alpha, beta=beta, device="auto")
     )
     model = GPTQModel.load(str(source), config)
-    samples, offsets = sample_c4_windows(
+    samples, calibration_setting = sample_c4_windows(
         model.tokenizer, calibration_size, calibration_seed,
         shard=C4_CALIBRATION_SHARD, sequence_length=CALIBRATION_SEQUENCE_LENGTH,
         corpus_documents=corpus_documents,
@@ -77,16 +77,7 @@ def quantize(
                 "alpha": alpha,
                 "beta": beta,
             },
-            "calibration_setting": {
-                "shard": C4_CALIBRATION_SHARD,
-                "sampling": "joined_corpus",
-                "corpus_document_limit": corpus_documents,
-                "seed": calibration_seed,
-                "sequence_length": CALIBRATION_SEQUENCE_LENGTH,
-                "batch_size": batch_size,
-                "calibration_size": len(samples),
-                "samples": offsets,
-            },
+            "calibration_setting": calibration_setting,
         }
         (export / QUANTIZATION_SETTING_FILENAME).write_text(
             json.dumps(settings, indent=2) + "\n", encoding="utf-8"

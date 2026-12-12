@@ -25,9 +25,9 @@ def sample_c4_windows(
     and take `sequence_length` tokens at each offset. A window may span document
     boundaries, and two windows may overlap or start at the same offset.
 
-    Return a pair of lists. Each token row contains `input_ids`, and the
-    corresponding metadata entry contains its zero-based `token_offset`
-    in the joined token stream.
+    Return the token rows and a calibration settings dictionary. Each token
+    row contains `input_ids`, and each entry in the settings' `samples` list
+    records the corresponding zero-based `token_offset` in the joined stream.
     """
     from datasets import load_dataset
 
@@ -40,4 +40,14 @@ def sample_c4_windows(
     else:
         documents = rng.sample(range(len(rows)), min(corpus_documents, len(rows)))
         texts = (rows[document]["text"] for document in documents)
-    return sample_joined_windows(tokenizer, texts, count, rng, sequence_length)
+    samples, offsets = sample_joined_windows(tokenizer, texts, count, rng, sequence_length)
+    settings = {
+        "shard": shard,
+        "sampling": "joined_corpus",
+        "corpus_document_limit": corpus_documents,
+        "seed": seed,
+        "sequence_length": sequence_length,
+        "calibration_size": len(samples),
+        "samples": offsets,
+    }
+    return samples, settings
