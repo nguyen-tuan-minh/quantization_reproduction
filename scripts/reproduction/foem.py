@@ -114,8 +114,6 @@ def main() -> None:
         parser.error("select --quantize, --evaluate, or both")
     if args.output_dir is not None and not args.quantize:
         parser.error("--output-dir applies to --quantize")
-    if args.eval_output_path is not None and not args.evaluate:
-        parser.error("--eval-output-path requires evaluation")
 
     root = variable.get_paths()["models_dir"]
     checkpoint = (root / args.model_dir.expanduser()).resolve()
