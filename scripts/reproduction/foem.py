@@ -6,12 +6,13 @@ Reference: https://github.com/Xingyu-Zheng/FOEM
 
 import argparse
 import json
+from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Optional
 
 from calibration.c4 import sample_c4_windows
-from evaluation.lm_eval import EvaluationArgumentHandler, evaluate
+from evaluation.lm_eval import EvalArgs, evaluate
 from variable import variable
 
 
@@ -90,8 +91,7 @@ def main() -> None:
                         help="Local checkpoint, relative to models_dir or absolute")
     parser.add_argument("--output-dir", type=Path,
                         help="New export directory, relative to models_dir or absolute")
-    evaluation_args = EvaluationArgumentHandler()
-    evaluation_args.add_arguments(parser)
+    EvalArgs.add_cli_args(parser, gptqmodel=True)
     quant = parser.add_argument_group("quantization settings")
     quant.add_argument("--calibration-size", type=int, default=DEFAULT_CALIBRATION_SIZE,
                        help="Number of C4 calibration windows (default: %(default)s)")
@@ -114,7 +114,8 @@ def main() -> None:
         parser.error("select --quantize, --evaluate, or both")
     if args.output_dir is not None and not args.quantize:
         parser.error("--output-dir applies to --quantize")
-    evaluation_args.validate(args, evaluating=args.evaluate)
+    if args.eval_output_path is not None and not args.evaluate:
+        parser.error("--eval-output-path requires evaluation")
 
     root = variable.get_paths()["models_dir"]
     checkpoint = (root / args.model_dir.expanduser()).resolve()
@@ -134,11 +135,8 @@ def main() -> None:
         )
         checkpoint = destination
     if args.evaluate:
-        evaluate(
-            checkpoint, args.eval_dataset, backend=args.eval_backend,
-            output_path=args.eval_output_path, batch_size=args.eval_batch_size,
-            gptqmodel=True,
-        )
+        eval_args = EvalArgs.from_cli_args(args)
+        evaluate(checkpoint, **asdict(eval_args))
 
 
 if __name__ == "__main__":

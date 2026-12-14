@@ -4,7 +4,8 @@ import json
 import os
 import subprocess
 import sys
-from argparse import ArgumentParser, Namespace
+from argparse import ArgumentParser, BooleanOptionalAction, Namespace
+from dataclasses import dataclass
 from glob import escape
 from math import isfinite
 from pathlib import Path
@@ -17,45 +18,51 @@ from variable import variable
 QUANTIZATION_SETTING_FILENAME = variable.get_const()["quantization_setting_filename"]
 
 
-class EvaluationArgumentHandler:
-    """Register and validate the shared lm-eval command-line options."""
+@dataclass
+class EvalArgs:
+    """Shared settings for a single lm-eval run."""
 
-    def add_arguments(self, parser: ArgumentParser) -> None:
-        self.parser = parser
+    tasks: str = "wikitext"
+    backend: str = "auto"
+    output_path: Optional[Path] = None
+    batch_size: str = "auto"
+    gptqmodel: bool = False
+
+    @staticmethod
+    def add_cli_args(
+        parser: ArgumentParser,
+        *,
+        tasks: str = tasks,
+        backend: str = backend,
+        output_path: Optional[Path] = output_path,
+        batch_size: str = batch_size,
+        gptqmodel: bool = gptqmodel,
+    ) -> ArgumentParser:
+        """Register evaluation options, using any defaults supplied by the caller."""
         evaluation = parser.add_argument_group("evaluation settings")
-        evaluation.add_argument("--eval-dataset", default="wikitext", help="lm-eval task name")
-        evaluation.add_argument("--eval-output-path", type=Path,
-                                help="Save lm-eval results to this file or directory")
-        evaluation.add_argument("--eval-batch-size", default="auto",
-                                help="lm-eval batch size, for example 4 or auto (default: %(default)s)")
-        evaluation.add_argument("--eval-backend", choices=("auto", "hf", "vllm"), default="auto",
-                                help="lm-eval backend (auto: vLLM on Ampere or newer, HF on older GPUs)")
+        evaluation.add_argument("--eval-tasks", default=tasks,
+                                help="Comma-separated lm-eval tasks, e.g. wikitext,piqa (default: %(default)s)")
+        evaluation.add_argument("--eval-output-path", type=Path, default=output_path,
+                                help="Save lm-eval results to this file or directory (default: %(default)s)")
+        evaluation.add_argument("--eval-batch-size", default=batch_size,
+                                help="Batch size for all selected tasks (default: %(default)s)")
+        evaluation.add_argument("--eval-backend", choices=("auto", "hf", "vllm"), default=backend,
+                                help="Auto selects vLLM on Ampere or newer, HF otherwise (default: %(default)s)")
+        evaluation.add_argument("--eval-gptqmodel", action=BooleanOptionalAction, default=gptqmodel,
+                                help="Load the checkpoint with GPTQModel on the HF backend (default: %(default)s)")
+        return parser
 
-    def validate(self, args: Namespace, *, evaluating: bool = True) -> None:
-        """Report invalid evaluation options through the script's parser."""
-        if args.eval_output_path is not None and not evaluating:
-            self.parser.error("--eval-output-path requires evaluation")
-        if not args.eval_dataset.strip():
-            self.parser.error("--eval-dataset must contain a task name")
-
-        batch_size = args.eval_batch_size
-        if batch_size == "auto":
-            return
-        try:
-            if batch_size.startswith("auto:"):
-                schedule = float(batch_size.removeprefix("auto:"))
-                valid = isfinite(schedule) and schedule > 0
-            else:
-                valid = int(batch_size) > 0
-        except ValueError:
-            valid = False
-        if not valid:
-            self.parser.error("--eval-batch-size must be a positive integer, auto, or auto:<positive schedule>")
+    @classmethod
+    def from_cli_args(cls, args: Namespace) -> "EvalArgs":
+        """Extract evaluation settings from a reproduction script's namespace."""
+        return cls(tasks=args.eval_tasks, backend=args.eval_backend,
+                   output_path=args.eval_output_path, batch_size=args.eval_batch_size,
+                   gptqmodel=args.eval_gptqmodel)
 
 
 def evaluate(
     checkpoint: Path,
-    dataset: str,
+    tasks: str,
     backend: str = "auto",
     *,
     output_path: Optional[Path] = None,
@@ -67,6 +74,24 @@ def evaluate(
     Set `gptqmodel` to use GPTQModel with the HF backend. When saving a report,
     append the checkpoint's quantization settings as `extra` if available.
     """
+    names = [name.strip() for name in tasks.split(",")]
+    if not all(names):
+        raise ValueError("tasks must contain nonempty, comma-separated task names")
+    tasks = ",".join(names)
+    if backend not in ("auto", "hf", "vllm"):
+        raise ValueError(f"Unknown evaluation backend: {backend}")
+    if batch_size != "auto":
+        try:
+            if batch_size.startswith("auto:"):
+                schedule = float(batch_size.removeprefix("auto:"))
+                valid = isfinite(schedule) and schedule > 0
+            else:
+                valid = int(batch_size) > 0
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError("batch_size must be a positive integer, auto, or auto:<positive schedule>")
+
     import torch
 
     if not torch.cuda.is_available():
@@ -82,17 +107,15 @@ def evaluate(
             # With parallelization off, an explicit map makes lm-eval pass None.
             # lm-eval consumes dtype itself, so pass the loader dtype separately.
             model_args += f",gptqmodel=True,parallelize=False,device_map=auto,torch_dtype={dtype}"
-    elif backend == "vllm":
-        model_args += ",tensor_parallel_size=1,gpu_memory_utilization=0.6"
     else:
-        raise ValueError(f"Unknown evaluation backend: {backend}")
+        model_args += ",tensor_parallel_size=1,gpu_memory_utilization=0.6"
 
-    print(f"Evaluating {dataset} on {torch.cuda.get_device_name(0)} (SM {major}.{minor}) "
+    print(f"Evaluating {tasks} on {torch.cuda.get_device_name(0)} (SM {major}.{minor}) "
           f"with backend={backend}, dtype={dtype}", flush=True)
     command = [
         sys.executable, "-m", "lm_eval", "--model", backend,
         "--model_args", model_args,
-        "--tasks", dataset, "--batch_size", batch_size,
+        "--tasks", tasks, "--batch_size", batch_size,
     ]
     if output_path is not None:
         output_path = output_path.expanduser()
