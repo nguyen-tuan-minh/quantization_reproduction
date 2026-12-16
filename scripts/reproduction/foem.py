@@ -6,13 +6,12 @@ Reference: https://github.com/Xingyu-Zheng/FOEM
 
 import argparse
 import json
-from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Optional
 
 from calibration.c4 import sample_c4_windows
-from evaluation.lm_eval import EvalArgs, evaluate
+from evaluation.lm_eval import EvalArgs, evaluate_with_args
 from variable import variable
 
 
@@ -134,7 +133,7 @@ def main() -> None:
         checkpoint = destination
     if args.evaluate:
         eval_args = EvalArgs.from_cli_args(args)
-        evaluate(checkpoint, **asdict(eval_args))
+        evaluate_with_args(checkpoint, eval_args)
 
 
 if __name__ == "__main__":

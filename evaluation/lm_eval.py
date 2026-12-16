@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 from argparse import ArgumentParser, BooleanOptionalAction, Namespace
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from glob import escape
 from math import isfinite
 from pathlib import Path
@@ -58,6 +58,11 @@ class EvalArgs:
         return cls(tasks=args.eval_tasks, backend=args.eval_backend,
                    output_path=args.eval_output_path, batch_size=args.eval_batch_size,
                    gptqmodel=args.eval_gptqmodel)
+
+
+def evaluate_with_args(checkpoint: Path, eval_args: EvalArgs) -> None:
+    """Evaluate a checkpoint using the settings collected in EvalArgs."""
+    evaluate(checkpoint, **asdict(eval_args))
 
 
 def evaluate(
