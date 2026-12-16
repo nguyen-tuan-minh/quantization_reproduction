@@ -22,7 +22,7 @@ QUANTIZATION_SETTING_FILENAME = variable.get_const()["quantization_setting_filen
 class EvalArgs:
     """Shared settings for a single lm-eval run."""
 
-    tasks: str = "wikitext"
+    tasks: str = "wikitext,piqa,hellaswag,arc_easy,arc_challenge,winogrande,boolq"
     backend: str = "auto"
     output_path: Optional[Path] = None
     batch_size: str = "auto"
