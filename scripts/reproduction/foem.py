@@ -6,15 +6,12 @@ Reference: https://github.com/Xingyu-Zheng/FOEM
 
 import argparse
 import json
-import os
-import subprocess
-import sys
-from glob import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Optional
 
 from calibration.c4 import sample_c4_windows
+from evaluation.lm_eval import EvalArgs, evaluate_with_args
 from variable import variable
 
 
@@ -29,7 +26,7 @@ DEFAULT_ALPHA = 0.0
 DEFAULT_BETA = 0.1
 DEFAULT_BATCH_SIZE = 4
 DEFAULT_CORPUS_DOCUMENTS = 1024
-QUANTIZATION_SETTING_FILENAME = "quantization_setting.json"
+QUANTIZATION_SETTING_FILENAME = variable.get_const()["quantization_setting_filename"]
 
 
 def quantize(
@@ -85,73 +82,6 @@ def quantize(
         export.rename(destination)
 
 
-def evaluate(
-    checkpoint: Path, dataset: str, backend: str = "auto", *,
-    output_path: Optional[Path] = None, batch_size: str = "auto",
-) -> None:
-    """Evaluate on the visible Colab GPU using lm-eval."""
-    import torch
-
-    if not torch.cuda.is_available():
-        raise RuntimeError("FOEM evaluation needs a GPU. Select a GPU runtime in Colab.")
-    major, minor = torch.cuda.get_device_capability(0)
-    if backend == "auto":
-        backend = "vllm" if major >= 8 else "hf"
-
-    dtype = "auto" if major >= 8 else "float16"
-    model_args = f"pretrained={checkpoint},dtype={dtype}"
-    if backend == "hf":
-        # With parallelization off, an explicit map makes lm-eval pass None.
-        # lm-eval consumes dtype itself, so pass the loader dtype separately.
-        model_args += f",gptqmodel=True,parallelize=False,device_map=auto,torch_dtype={dtype}"
-    elif backend == "vllm":
-        model_args += ",tensor_parallel_size=1,gpu_memory_utilization=0.6"
-    else:
-        raise ValueError(f"Unknown evaluation backend: {backend}")
-
-    print(f"Evaluating {dataset} on {torch.cuda.get_device_name(0)} (SM {major}.{minor}) "
-          f"with backend={backend}, dtype={dtype}", flush=True)
-    command = [
-        sys.executable, "-m", "lm_eval", "--model", backend,
-        "--model_args", model_args,
-        "--tasks", dataset, "--batch_size", batch_size,
-    ]
-    if output_path is not None:
-        output_path = output_path.expanduser()
-        command.extend(["--output_path", str(output_path)])
-    settings_path = checkpoint / QUANTIZATION_SETTING_FILENAME
-    if output_path is None or not settings_path.is_file():
-        return os.execv(sys.executable, command)
-
-    settings = json.loads(settings_path.read_text(encoding="utf-8"))
-    if output_path.suffix == ".json":
-        output_dir = output_path.parent
-        pattern = f"{escape(output_path.stem)}_*.json"
-    else:
-        output_dir = output_path
-        pattern = "*/results_*.json"
-
-    existing_reports = set(output_dir.glob(pattern))
-    # Release cached CUDA allocations while this process waits for lm-eval.
-    torch.cuda.empty_cache()
-    process = subprocess.run(command)
-    if process.returncode:
-        raise SystemExit(process.returncode)
-
-    new_reports = set(output_dir.glob(pattern)) - existing_reports
-    if len(new_reports) != 1:
-        raise RuntimeError(f"Expected one new lm-eval JSON report, found {len(new_reports)}")
-    report = new_reports.pop()
-    results = json.loads(report.read_text(encoding="utf-8"))
-    results.pop("extra", None)
-    results["extra"] = settings
-    with TemporaryDirectory(dir=report.parent) as staging:
-        updated = Path(staging) / report.name
-        updated.write_text(json.dumps(results, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        updated.replace(report)
-    print(f"Saved evaluation results to {report}")
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quantize", action="store_true", help="Create a FOEM checkpoint")
@@ -160,13 +90,7 @@ def main() -> None:
                         help="Local checkpoint, relative to models_dir or absolute")
     parser.add_argument("--output-dir", type=Path,
                         help="New export directory, relative to models_dir or absolute")
-    parser.add_argument("--eval-dataset", default="wikitext", help="lm-eval task name")
-    parser.add_argument("--eval-output-path", type=Path,
-                        help="Save lm-eval results to this file or directory")
-    parser.add_argument("--evaluation-batch-size", default="auto",
-                        help="lm-eval batch size, for example 4 or auto (default: %(default)s)")
-    parser.add_argument("--eval-backend", choices=("auto", "hf", "vllm"), default="auto",
-                        help="lm-eval backend (auto: vLLM on Ampere or newer, HF on older GPUs)")
+    EvalArgs.add_cli_args(parser, gptqmodel=True)
     quant = parser.add_argument_group("quantization settings")
     quant.add_argument("--calibration-size", type=int, default=DEFAULT_CALIBRATION_SIZE,
                        help="Number of C4 calibration windows (default: %(default)s)")
@@ -189,8 +113,6 @@ def main() -> None:
         parser.error("select --quantize, --evaluate, or both")
     if args.output_dir is not None and not args.quantize:
         parser.error("--output-dir applies to --quantize")
-    if args.eval_output_path is not None and not args.evaluate:
-        parser.error("--eval-output-path applies to --evaluate")
 
     root = variable.get_paths()["models_dir"]
     checkpoint = (root / args.model_dir.expanduser()).resolve()
@@ -210,8 +132,8 @@ def main() -> None:
         )
         checkpoint = destination
     if args.evaluate:
-        evaluate(checkpoint, args.eval_dataset, backend=args.eval_backend,
-                 output_path=args.eval_output_path, batch_size=args.evaluation_batch_size)
+        eval_args = EvalArgs.from_cli_args(args)
+        evaluate_with_args(checkpoint, eval_args)
 
 
 if __name__ == "__main__":
