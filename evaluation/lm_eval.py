@@ -16,13 +16,26 @@ from variable import variable
 
 
 QUANTIZATION_SETTING_FILENAME = variable.get_const()["quantization_setting_filename"]
+TASK_ALIASES = {
+    "standard": ("wikitext", "piqa", "hellaswag", "arc_easy", "arc_challenge", "winogrande", "boolq"),
+    "nlu6": ("piqa", "hellaswag", "arc_easy", "arc_challenge", "winogrande", "boolq"),
+    "nlu5": ("piqa", "hellaswag", "arc_easy", "arc_challenge", "winogrande"),
+    "wiki_nlu5": ("wikitext", "piqa", "hellaswag", "arc_easy", "arc_challenge", "winogrande"),
+    "wiki_nlu6": ("wikitext", "piqa", "hellaswag", "arc_easy", "arc_challenge", "winogrande", "boolq"),
+    "basics": ("wikitext", "piqa"),
+    "nlu5-": ("wikitext", "boolq"),
+    "nlu6-": ("wikitext",),
+    "wiki_nlu5-": ("boolq",),
+    "wiki_nlu6-": (),
+    "basics-": ("hellaswag", "arc_easy", "arc_challenge", "winogrande", "boolq"),
+}
 
 
 @dataclass
 class EvalArgs:
     """Shared settings for a single lm-eval run."""
 
-    tasks: str = "wikitext,piqa,hellaswag,arc_easy,arc_challenge,winogrande,boolq"
+    tasks: str = "standard"
     backend: str = "auto"
     output_path: Optional[Path] = None
     batch_size: str = "auto"
@@ -41,7 +54,8 @@ class EvalArgs:
         """Register evaluation options, using any defaults supplied by the caller."""
         evaluation = parser.add_argument_group("evaluation settings")
         evaluation.add_argument("--eval-tasks", default=tasks,
-                                help="Comma-separated lm-eval tasks, e.g. wikitext,piqa (default: %(default)s)")
+                                help=f"Comma-separated lm-eval tasks or one alias ({', '.join(TASK_ALIASES)}) "
+                                     "(default: %(default)s)")
         evaluation.add_argument("--eval-output-path", type=Path, default=output_path,
                                 help="Save lm-eval results to this file or directory (default: %(default)s)")
         evaluation.add_argument("--eval-batch-size", default=batch_size,
@@ -79,10 +93,16 @@ def evaluate(
     Set `gptqmodel` to use GPTQModel with the HF backend. When saving a report,
     append the checkpoint's quantization settings as `extra` if available.
     """
-    names = [name.strip() for name in tasks.split(",")]
-    if not all(names):
-        raise ValueError("tasks must contain nonempty, comma-separated task names")
-    tasks = ",".join(names)
+    tasks = tasks.strip()
+    if tasks in TASK_ALIASES:
+        if not TASK_ALIASES[tasks]:
+            raise ValueError(f"{tasks} leaves no standard tasks to evaluate")
+        tasks = ",".join(TASK_ALIASES[tasks])
+    else:
+        names = [name.strip() for name in tasks.split(",")]
+        if not all(names):
+            raise ValueError("tasks must contain nonempty, comma-separated task names")
+        tasks = ",".join(names)
     if backend not in ("auto", "hf", "vllm"):
         raise ValueError(f"Unknown evaluation backend: {backend}")
     if batch_size != "auto":
