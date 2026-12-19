@@ -1,16 +1,19 @@
 import copy
 import logging
-import math
+# import math
 import pprint
 import time
 
 import torch
-import torch.nn as nn
-import tqdm
-import os
 
-from utils import quant_utils, utils
-from .gptq_utils import GPTQ
+from . import utils
+# The local weight-only runner replaces the upstream GPTQ and RTN drivers.
+# import torch.nn as nn
+# import tqdm
+# import os
+
+# from utils import quant_utils, utils
+# from .gptq_utils import GPTQ
 
 
 class GPTQGuided:
@@ -245,217 +248,218 @@ class GPTQGuided:
         utils.cleanup_memory(verbos=False)
 
 
-@torch.no_grad()
-def gptq_fwrd(model, dataloader, dev, args):
-    """
-    From GPTQ repo
-    Now optionally supports GPTQGuided if args.guided is True.
-    """
-    logging.info("-----GPTQ Quantization-----")
+# Disabled upstream drivers rely on SpinQuant wrappers and the unguided GPTQ fallback.
+# @torch.no_grad()
+# def gptq_fwrd(model, dataloader, dev, args):
+#     """
+#     From GPTQ repo
+#     Now optionally supports GPTQGuided if args.guided is True.
+#     """
+#     logging.info("-----GPTQ Quantization-----")
 
-    use_cache = model.config.use_cache
-    model.config.use_cache = False
-    layers = model.model.layers
+#     use_cache = model.config.use_cache
+#     model.config.use_cache = False
+#     layers = model.model.layers
 
-    model.model.embed_tokens = model.model.embed_tokens.to(dev)
-    model.model.norm = model.model.norm.to(dev)
-    model.model.rotary_emb = model.model.rotary_emb.to(dev)
-    layers[0] = layers[0].to(dev)
+#     model.model.embed_tokens = model.model.embed_tokens.to(dev)
+#     model.model.norm = model.model.norm.to(dev)
+#     model.model.rotary_emb = model.model.rotary_emb.to(dev)
+#     layers[0] = layers[0].to(dev)
 
-    dtype = next(iter(model.parameters())).dtype
-    inps = torch.zeros(
-        (args.nsamples, 2048, model.config.hidden_size), dtype=dtype, device=dev
-    )
-    cache = {"i": 0, "attention_mask": None}
+#     dtype = next(iter(model.parameters())).dtype
+#     inps = torch.zeros(
+#         (args.nsamples, 2048, model.config.hidden_size), dtype=dtype, device=dev
+#     )
+#     cache = {"i": 0, "attention_mask": None}
 
-    class Catcher(nn.Module):
-        def __init__(self, module):
-            super().__init__()
-            self.module = module
+#     class Catcher(nn.Module):
+#         def __init__(self, module):
+#             super().__init__()
+#             self.module = module
 
-        def forward(self, inp, **kwargs):
-            inps[cache["i"]] = inp
-            cache["i"] += 1
-            cache["attention_mask"] = kwargs["attention_mask"]
-            cache["position_ids"] = kwargs["position_ids"]
-            raise ValueError
+#         def forward(self, inp, **kwargs):
+#             inps[cache["i"]] = inp
+#             cache["i"] += 1
+#             cache["attention_mask"] = kwargs["attention_mask"]
+#             cache["position_ids"] = kwargs["position_ids"]
+#             raise ValueError
 
-    layers[0] = Catcher(layers[0])
-    for batch in dataloader:
-        try:
-            model(batch[0].to(dev))
-        except ValueError:
-            pass
-    layers[0] = layers[0].module
+#     layers[0] = Catcher(layers[0])
+#     for batch in dataloader:
+#         try:
+#             model(batch[0].to(dev))
+#         except ValueError:
+#             pass
+#     layers[0] = layers[0].module
 
-    layers[0] = layers[0].cpu()
-    model.model.embed_tokens = model.model.embed_tokens.cpu()
-    model.model.norm = model.model.norm.cpu()
-    torch.cuda.empty_cache()
+#     layers[0] = layers[0].cpu()
+#     model.model.embed_tokens = model.model.embed_tokens.cpu()
+#     model.model.norm = model.model.norm.cpu()
+#     torch.cuda.empty_cache()
 
-    outs = torch.zeros_like(inps)
-    attention_mask = cache["attention_mask"]
-    position_ids = cache["position_ids"]
+#     outs = torch.zeros_like(inps)
+#     attention_mask = cache["attention_mask"]
+#     position_ids = cache["position_ids"]
 
-    quantizers = {}
-    sequential = [
-        [
-            "self_attn.k_proj.module",
-            "self_attn.v_proj.module",
-            "self_attn.q_proj.module",
-        ],
-        ["self_attn.o_proj.module"],
-        ["mlp.up_proj.module", "mlp.gate_proj.module"],
-        ["mlp.down_proj.module"],
-    ]
-    from tqdm import tqdm
+#     quantizers = {}
+#     sequential = [
+#         [
+#             "self_attn.k_proj.module",
+#             "self_attn.v_proj.module",
+#             "self_attn.q_proj.module",
+#         ],
+#         ["self_attn.o_proj.module"],
+#         ["mlp.up_proj.module", "mlp.gate_proj.module"],
+#         ["mlp.down_proj.module"],
+#     ]
+#     from tqdm import tqdm
 
-    for i in tqdm(range(len(layers)), ncols=80, desc="Quantizing Layers"):
+#     for i in tqdm(range(len(layers)), ncols=80, desc="Quantizing Layers"):
 
-        if args.guided:
-            saliency_dict = torch.load(os.path.join(args.saliency_path, f"l{i}.pt"))
-            print("Loaded saliency for layer", i)
-        else:
-            print("Using original GPTQ")
+#         if args.guided:
+#             saliency_dict = torch.load(os.path.join(args.saliency_path, f"l{i}.pt"))
+#             print("Loaded saliency for layer", i)
+#         else:
+#             print("Using original GPTQ")
 
-        print(f"\nLayer {i}:", flush=True, end=" ")
-        layer = layers[i].to(dev)
-        full = quant_utils.find_qlayers(layer, layers=[torch.nn.Linear])
-        for names in sequential:
-            subset = {n: full[n] for n in names}
+#         print(f"\nLayer {i}:", flush=True, end=" ")
+#         layer = layers[i].to(dev)
+#         full = quant_utils.find_qlayers(layer, layers=[torch.nn.Linear])
+#         for names in sequential:
+#             subset = {n: full[n] for n in names}
 
-            gptq = {}
-            for name in subset:
-                print(f"{name}", end="  ", flush=True)
-                layer_weight_bits = args.w_bits
-                layer_weight_sym = not (args.w_asym)
-                if "lm_head" in name:
-                    layer_weight_bits = 16
-                    continue
-                if args.int8_down_proj and "down_proj" in name:
-                    layer_weight_bits = 8
+#             gptq = {}
+#             for name in subset:
+#                 print(f"{name}", end="  ", flush=True)
+#                 layer_weight_bits = args.w_bits
+#                 layer_weight_sym = not (args.w_asym)
+#                 if "lm_head" in name:
+#                     layer_weight_bits = 16
+#                     continue
+#                 if args.int8_down_proj and "down_proj" in name:
+#                     layer_weight_bits = 8
 
-                if args.guided:
-                    # Use GPTQGuided
-                    key_name = name[:-len(".module")]
-                    gptq[name] = GPTQGuided(
-                        subset[name], 
-                        saliency=saliency_dict[key_name], 
-                        num_groups=args.num_groups,
-                    )
-                else:
-                    # Use the original GPTQ
-                    gptq[name] = GPTQ(subset[name])
+#                 if args.guided:
+#                     # Use GPTQGuided
+#                     key_name = name[:-len(".module")]
+#                     gptq[name] = GPTQGuided(
+#                         subset[name],
+#                         saliency=saliency_dict[key_name],
+#                         num_groups=args.num_groups,
+#                     )
+#                 else:
+#                     # Use the original GPTQ
+#                     gptq[name] = GPTQ(subset[name])
 
-                gptq[name].quantizer = quant_utils.WeightQuantizer()
-                gptq[name].quantizer.configure(
-                    layer_weight_bits,
-                    perchannel=True,
-                    sym=layer_weight_sym,
-                    mse=args.w_clip,
-                )
+#                 gptq[name].quantizer = quant_utils.WeightQuantizer()
+#                 gptq[name].quantizer.configure(
+#                     layer_weight_bits,
+#                     perchannel=True,
+#                     sym=layer_weight_sym,
+#                     mse=args.w_clip,
+#                 )
 
-            # Now gather data for each sub-layer
-            def add_batch(name):
-                def tmp(_, inp, out):
-                    gptq[name].add_batch(inp[0].data)
-                return tmp
+#             # Now gather data for each sub-layer
+#             def add_batch(name):
+#                 def tmp(_, inp, out):
+#                     gptq[name].add_batch(inp[0].data)
+#                 return tmp
 
-            handles = []
-            for name in subset:
-                handles.append(subset[name].register_forward_hook(add_batch(name)))
-            for j in range(args.nsamples):
-                outs[j] = layer(
-                    inps[j].unsqueeze(0),
-                    attention_mask=attention_mask,
-                    position_ids=position_ids,
-                )[0]
-            for h in handles:
-                h.remove()
+#             handles = []
+#             for name in subset:
+#                 handles.append(subset[name].register_forward_hook(add_batch(name)))
+#             for j in range(args.nsamples):
+#                 outs[j] = layer(
+#                     inps[j].unsqueeze(0),
+#                     attention_mask=attention_mask,
+#                     position_ids=position_ids,
+#                 )[0]
+#             for h in handles:
+#                 h.remove()
 
-            for name in subset:
-                layer_w_groupsize = args.w_groupsize
-                gptq[name].fasterquant(
-                    percdamp=args.percdamp,
-                    groupsize=layer_w_groupsize,
-                    actorder=args.act_order,
-                    static_groups=False,
-                    export_to_et=args.export_to_et,
-                )
-                quantizers["model.layers.%d.%s" % (i, name)] = gptq[name].quantizer
-                gptq[name].free()
+#             for name in subset:
+#                 layer_w_groupsize = args.w_groupsize
+#                 gptq[name].fasterquant(
+#                     percdamp=args.percdamp,
+#                     groupsize=layer_w_groupsize,
+#                     actorder=args.act_order,
+#                     static_groups=False,
+#                     export_to_et=args.export_to_et,
+#                 )
+#                 quantizers["model.layers.%d.%s" % (i, name)] = gptq[name].quantizer
+#                 gptq[name].free()
 
-        for j in range(args.nsamples):
-            outs[j] = layer(
-                inps[j].unsqueeze(0),
-                attention_mask=attention_mask,
-                position_ids=position_ids,
-            )[0]
+#         for j in range(args.nsamples):
+#             outs[j] = layer(
+#                 inps[j].unsqueeze(0),
+#                 attention_mask=attention_mask,
+#                 position_ids=position_ids,
+#             )[0]
 
-        layers[i] = layer.cpu()
-        del layer
-        del gptq
-        torch.cuda.empty_cache()
+#         layers[i] = layer.cpu()
+#         del layer
+#         del gptq
+#         torch.cuda.empty_cache()
 
-        inps, outs = outs, inps
+#         inps, outs = outs, inps
 
-    model.config.use_cache = use_cache
-    utils.cleanup_memory(verbos=True)
-    logging.info("-----GPTQ Guided Quantization Done-----\n")
-    return quantizers
+#     model.config.use_cache = use_cache
+#     utils.cleanup_memory(verbos=True)
+#     logging.info("-----GPTQ Guided Quantization Done-----\n")
+#     return quantizers
 
 
-@torch.no_grad()
-def rtn_fwrd(model, dev, args, custom_layers=None):
-    """
-    From GPTQ repo
-    """
-    # assert args.w_groupsize == -1, "Groupsize not supported in RTN!"
-    if custom_layers:
-        layers = custom_layers
-    else:
-        layers = model.model.layers
-    torch.cuda.empty_cache()
+# @torch.no_grad()
+# def rtn_fwrd(model, dev, args, custom_layers=None):
+#     """
+#     From GPTQ repo
+#     """
+#     # assert args.w_groupsize == -1, "Groupsize not supported in RTN!"
+#     if custom_layers:
+#         layers = custom_layers
+#     else:
+#         layers = model.model.layers
+#     torch.cuda.empty_cache()
 
-    quantizers = {}
+#     quantizers = {}
 
-    for i in tqdm.tqdm(range(len(layers)), desc="(RtN Quant.) Layers"):
-        layer = layers[i].to(dev)
+#     for i in tqdm.tqdm(range(len(layers)), desc="(RtN Quant.) Layers"):
+#         layer = layers[i].to(dev)
 
-        subset = quant_utils.find_qlayers(
-            layer, layers=[torch.nn.Linear, torch.nn.Embedding]
-        )
+#         subset = quant_utils.find_qlayers(
+#             layer, layers=[torch.nn.Linear, torch.nn.Embedding]
+#         )
 
-        for name in subset:
-            layer_weight_bits = args.w_bits
-            w_groupsize = args.w_groupsize
-            if "lm_head" in name:
-                layer_weight_bits = 16
-                continue
-            if args.int8_down_proj and "down_proj" in name:
-                layer_weight_bits = 8
-            if args.export_to_et:
-                layer_weight_bits = 8  # all per channel 8 bits for executorch export
-                w_groupsize = -1
-            quantizer = quant_utils.WeightQuantizer()
-            quantizer.configure(
-                layer_weight_bits,
-                perchannel=True,
-                sym=not (args.w_asym),
-                mse=args.w_clip,
-                weight_groupsize=w_groupsize,
-            )
-            W = subset[name].weight.data
-            quantizer.find_params(W)
-            q, int_weight, scale = quantizer.fake_quantize(W)
-            subset[name].weight.data = q.to(next(iter(layer.parameters())).dtype)
-            if args.export_to_et:
-                subset[name].register_buffer("int_weight", int_weight)
-                subset[name].register_buffer("scale", scale)
-            quantizers["model.layers.%d.%s" % (i, name)] = quantizer.cpu()
-        layers[i] = layer.cpu()
-        torch.cuda.empty_cache()
-        del layer
+#         for name in subset:
+#             layer_weight_bits = args.w_bits
+#             w_groupsize = args.w_groupsize
+#             if "lm_head" in name:
+#                 layer_weight_bits = 16
+#                 continue
+#             if args.int8_down_proj and "down_proj" in name:
+#                 layer_weight_bits = 8
+#             if args.export_to_et:
+#                 layer_weight_bits = 8  # all per channel 8 bits for executorch export
+#                 w_groupsize = -1
+#             quantizer = quant_utils.WeightQuantizer()
+#             quantizer.configure(
+#                 layer_weight_bits,
+#                 perchannel=True,
+#                 sym=not (args.w_asym),
+#                 mse=args.w_clip,
+#                 weight_groupsize=w_groupsize,
+#             )
+#             W = subset[name].weight.data
+#             quantizer.find_params(W)
+#             q, int_weight, scale = quantizer.fake_quantize(W)
+#             subset[name].weight.data = q.to(next(iter(layer.parameters())).dtype)
+#             if args.export_to_et:
+#                 subset[name].register_buffer("int_weight", int_weight)
+#                 subset[name].register_buffer("scale", scale)
+#             quantizers["model.layers.%d.%s" % (i, name)] = quantizer.cpu()
+#         layers[i] = layer.cpu()
+#         torch.cuda.empty_cache()
+#         del layer
 
-    utils.cleanup_memory(verbos=True)
-    return quantizers
+#     utils.cleanup_memory(verbos=True)
+#     return quantizers

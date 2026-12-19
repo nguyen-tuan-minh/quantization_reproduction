@@ -9,90 +9,91 @@
 # Licensed under Apache License 2.0.
 
 import logging
-import os
-import random
-from typing import Optional
+# import os
+# import random
+# from typing import Optional
 
-import numpy as np
+# import numpy as np
 import torch
-from fast_hadamard_transform import hadamard_transform
-from torch.distributed.fsdp import (
-    FullStateDictConfig,
-)
-from torch.distributed.fsdp import (
-    FullyShardedDataParallel as PT_FSDP,
-)
-from torch.distributed.fsdp.fully_sharded_data_parallel import StateDictType
+# Only cleanup_memory is used here. Disable rotation, distributed and training helpers.
+# from fast_hadamard_transform import hadamard_transform
+# from torch.distributed.fsdp import (
+#     FullStateDictConfig,
+# )
+# from torch.distributed.fsdp import (
+#     FullyShardedDataParallel as PT_FSDP,
+# )
+# from torch.distributed.fsdp.fully_sharded_data_parallel import StateDictType
 
-# These flags disable using TensorFloat-32 tensor cores (to avoid numerical issues)
-# torch.backends.cuda.matmul.allow_tf32 = False
-# torch.backends.cudnn.allow_tf32 = False
-DEV = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
-
-
-def pt_fsdp_state_dict(model: torch.nn.Module):
-    save_policy = FullStateDictConfig(offload_to_cpu=True, rank0_only=True)
-    with PT_FSDP.state_dict_type(model, StateDictType.FULL_STATE_DICT, save_policy):
-        return model.state_dict()
+# # These flags disable using TensorFloat-32 tensor cores (to avoid numerical issues)
+# # torch.backends.cuda.matmul.allow_tf32 = False
+# # torch.backends.cudnn.allow_tf32 = False
+# DEV = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
 
 
-class HadamardTransform(torch.autograd.Function):
-    """The unnormalized Hadamard transform (i.e. without dividing by sqrt(2))"""
-
-    @staticmethod
-    def forward(ctx, u):
-        return hadamard_transform(u)
-
-    @staticmethod
-    def backward(ctx, grad):
-        return hadamard_transform(grad)
+# def pt_fsdp_state_dict(model: torch.nn.Module):
+#     save_policy = FullStateDictConfig(offload_to_cpu=True, rank0_only=True)
+#     with PT_FSDP.state_dict_type(model, StateDictType.FULL_STATE_DICT, save_policy):
+#         return model.state_dict()
 
 
-def llama_down_proj_groupsize(model, groupsize):
-    assert groupsize > 1, "groupsize should be greater than 1!"
+# class HadamardTransform(torch.autograd.Function):
+#     """The unnormalized Hadamard transform (i.e. without dividing by sqrt(2))"""
 
-    if model.config.intermediate_size % groupsize == 0:
-        logging.info(f"(Act.) Groupsiz = Down_proj Groupsize: {groupsize}")
-        return groupsize
+#     @staticmethod
+#     def forward(ctx, u):
+#         return hadamard_transform(u)
 
-    group_num = int(model.config.hidden_size / groupsize)
-    assert (
-        groupsize * group_num == model.config.hidden_size
-    ), "Invalid groupsize for llama!"
-
-    down_proj_groupsize = model.config.intermediate_size // group_num
-    assert (
-        down_proj_groupsize * group_num == model.config.intermediate_size
-    ), "Invalid groupsize for down_proj!"
-    logging.info(
-        f"(Act.) Groupsize: {groupsize}, Down_proj Groupsize: {down_proj_groupsize}"
-    )
-    return down_proj_groupsize
+#     @staticmethod
+#     def backward(ctx, grad):
+#         return hadamard_transform(grad)
 
 
-def set_seed(seed):
-    np.random.seed(seed)
-    torch.random.manual_seed(seed)
-    random.seed(seed)
+# def llama_down_proj_groupsize(model, groupsize):
+#     assert groupsize > 1, "groupsize should be greater than 1!"
+
+#     if model.config.intermediate_size % groupsize == 0:
+#         logging.info(f"(Act.) Groupsiz = Down_proj Groupsize: {groupsize}")
+#         return groupsize
+
+#     group_num = int(model.config.hidden_size / groupsize)
+#     assert (
+#         groupsize * group_num == model.config.hidden_size
+#     ), "Invalid groupsize for llama!"
+
+#     down_proj_groupsize = model.config.intermediate_size // group_num
+#     assert (
+#         down_proj_groupsize * group_num == model.config.intermediate_size
+#     ), "Invalid groupsize for down_proj!"
+#     logging.info(
+#         f"(Act.) Groupsize: {groupsize}, Down_proj Groupsize: {down_proj_groupsize}"
+#     )
+#     return down_proj_groupsize
 
 
-# Dump the log both to console and a log file.
-def config_logging(log_file, level=logging.INFO):
-    class LogFormatter(logging.Formatter):
-        def format(self, record):
-            if record.levelno == logging.INFO:
-                self._style._fmt = "%(message)s"
-            else:
-                self._style._fmt = "%(levelname)s: %(message)s"
-            return super().format(record)
+# def set_seed(seed):
+#     np.random.seed(seed)
+#     torch.random.manual_seed(seed)
+#     random.seed(seed)
 
-    console_handler = logging.StreamHandler()
-    console_handler.setFormatter(LogFormatter())
 
-    file_handler = logging.FileHandler(log_file)
-    file_handler.setFormatter(LogFormatter())
+# # Dump the log both to console and a log file.
+# def config_logging(log_file, level=logging.INFO):
+#     class LogFormatter(logging.Formatter):
+#         def format(self, record):
+#             if record.levelno == logging.INFO:
+#                 self._style._fmt = "%(message)s"
+#             else:
+#                 self._style._fmt = "%(levelname)s: %(message)s"
+#             return super().format(record)
 
-    logging.basicConfig(level=level, handlers=[console_handler, file_handler])
+#     console_handler = logging.StreamHandler()
+#     console_handler.setFormatter(LogFormatter())
+
+#     file_handler = logging.FileHandler(log_file)
+#     file_handler.setFormatter(LogFormatter())
+
+#     logging.basicConfig(level=level, handlers=[console_handler, file_handler])
 
 
 def cleanup_memory(verbos=True) -> None:
@@ -127,49 +128,50 @@ def cleanup_memory(verbos=True) -> None:
             )
 
 
-# Define a utility method for setting the logging parameters of a logger
-def get_logger(logger_name: Optional[str]) -> logging.Logger:
-    # Get the logger with the specified name
-    logger = logging.getLogger(logger_name)
+# Unused upstream logging and distributed rank helpers.
+# # Define a utility method for setting the logging parameters of a logger
+# def get_logger(logger_name: Optional[str]) -> logging.Logger:
+#     # Get the logger with the specified name
+#     logger = logging.getLogger(logger_name)
 
-    # Set the logging level of the logger to INFO
-    logger.setLevel(logging.INFO)
+#     # Set the logging level of the logger to INFO
+#     logger.setLevel(logging.INFO)
 
-    # Define a formatter for the log messages
-    formatter = logging.Formatter(
-        "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-    )
+#     # Define a formatter for the log messages
+#     formatter = logging.Formatter(
+#         "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+#     )
 
-    # Create a console handler for outputting log messages to the console
-    console_handler = logging.StreamHandler()
-    console_handler.setFormatter(formatter)
+#     # Create a console handler for outputting log messages to the console
+#     console_handler = logging.StreamHandler()
+#     console_handler.setFormatter(formatter)
 
-    # Add the console handler to the logger
-    logger.addHandler(console_handler)
+#     # Add the console handler to the logger
+#     logger.addHandler(console_handler)
 
-    return logger
-
-
-def get_local_rank() -> int:
-    if os.environ.get("LOCAL_RANK"):
-        return int(os.environ["LOCAL_RANK"])
-    else:
-        logging.warning(
-            "LOCAL_RANK from os.environ is None, fall back to get rank from torch distributed"
-        )
-        return torch.distributed.get_rank()
+#     return logger
 
 
-def get_global_rank() -> int:
-    """
-    Get rank using torch.distributed if available. Otherwise, the RANK env var instead if initialized.
-    Returns 0 if neither condition is met.
-    """
-    if torch.distributed.is_available() and torch.distributed.is_initialized():
-        return torch.distributed.get_rank()
+# def get_local_rank() -> int:
+#     if os.environ.get("LOCAL_RANK"):
+#         return int(os.environ["LOCAL_RANK"])
+#     else:
+#         logging.warning(
+#             "LOCAL_RANK from os.environ is None, fall back to get rank from torch distributed"
+#         )
+#         return torch.distributed.get_rank()
 
-    environ_rank = os.environ.get("RANK", "")
-    if environ_rank.isdecimal():
-        return int(os.environ["RANK"])
 
-    return 0
+# def get_global_rank() -> int:
+#     """
+#     Get rank using torch.distributed if available. Otherwise, the RANK env var instead if initialized.
+#     Returns 0 if neither condition is met.
+#     """
+#     if torch.distributed.is_available() and torch.distributed.is_initialized():
+#         return torch.distributed.get_rank()
+
+#     environ_rank = os.environ.get("RANK", "")
+#     if environ_rank.isdecimal():
+#         return int(os.environ["RANK"])
+
+#     return 0

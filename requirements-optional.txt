@@ -1,12 +1,8 @@
-# On a Colab GPU runtime with PyTorch installed:
-# %pip install --no-build-isolation -r requirements-optional.txt
+# Install in Colab with %pip install -r requirements-optional.txt
 -r requirements.txt
 
 # WikiText and other lm-eval tasks with --eval-backend hf.
 lm_eval[hf]
-
-# GuidedQuant's official GPTQ solver imports this CUDA extension even without rotations.
-fast-hadamard-transform @ git+https://github.com/Dao-AILab/fast-hadamard-transform.git@v1.1.0
 
 # For vLLM evaluation, install lm_eval[vllm] in a separate evaluation environment.
 # For the Mamba-2 loader, install mamba-ssm[causal-conv1d]>=2 when needed.
