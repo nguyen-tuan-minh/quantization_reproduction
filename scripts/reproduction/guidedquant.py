@@ -1,8 +1,8 @@
 """Weight-only GuidedQuant + GPTQ for Llama, without SpinQuant rotations.
 
 Run python -m scripts.reproduction.guidedquant --help from the repository root.
-Requires the authors' GuidedQuant checkout under paper_code_dir and its SpinQuant
-dependencies (including fast-hadamard-transform). Exports a floating-point HF
+Quantization clones GuidedQuant under paper_code_dir if missing. Install its
+SpinQuant dependencies (including fast-hadamard-transform). Exports a floating-point HF
 checkpoint with fake-quantized weights, for accuracy evaluation.
 """
 
@@ -15,8 +15,12 @@ from tempfile import TemporaryDirectory
 
 from calibration.wikitext2 import sample_wikitext2_windows
 from evaluation.lm_eval import EvalArgs, evaluate_with_args
+from git_tools import clone_repo
 from variable import variable
 
+
+GUIDEDQUANT_URL = "https://github.com/snu-mllab/GuidedQuant.git"
+GUIDEDQUANT_REVISION = "62bf3b8d6b54693ecccca6c7bbb32b3fcaded953"
 
 # Follow the authors' sequential GPTQ order within each Llama block.
 PROJECTIONS = (
@@ -25,6 +29,18 @@ PROJECTIONS = (
     ("mlp.up_proj", "mlp.gate_proj"),
     ("mlp.down_proj",),
 )
+
+
+def ensure_guidedquant_repo() -> Path:
+    """Reuse the local checkout or clone the reviewed revision when absent."""
+    repo = variable.get_paths()["paper_code_dir"] / "GuidedQuant"
+    if not repo.exists():
+        clone_repo(GUIDEDQUANT_URL, repo, revision=GUIDEDQUANT_REVISION)
+
+    solver = repo / "spin_quant/eval_utils/gptq_guided_utils.py"
+    if not solver.is_file():
+        raise FileNotFoundError(f"Incomplete GuidedQuant checkout: missing {solver}")
+    return repo
 
 
 def collect_saliency(model, samples, num_groups):
@@ -72,9 +88,7 @@ def quantize(source: Path, destination: Path, *, bits=4, group_size=128, num_gro
 
     if not torch.cuda.is_available():
         raise RuntimeError("The official GuidedQuant solver needs a CUDA GPU.")
-    spin = variable.get_paths()["paper_code_dir"] / "GuidedQuant" / "spin_quant"
-    if not (spin / "eval_utils/gptq_guided_utils.py").is_file():
-        raise FileNotFoundError(f"Expected the official GuidedQuant checkout at {spin.parent}")
+    spin = ensure_guidedquant_repo() / "spin_quant"
     # SpinQuant uses absolute imports relative to its own script directory.
     sys.path.insert(0, str(spin))
     try:
