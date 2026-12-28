@@ -6,7 +6,7 @@ doc_to_visual: !function utils.doc_to_visual
 doc_to_text: vn_prompt
 doc_to_target: ground_truth
 generation_kwargs:
-  max_new_tokens: 256
+  max_new_tokens: 1024
   temperature: 0
   do_sample: false
   num_beams: 1

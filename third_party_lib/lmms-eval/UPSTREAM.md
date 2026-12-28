@@ -10,7 +10,7 @@ Vendored from [EvolvingLMMs-Lab/lmms-eval](https://github.com/EvolvingLMMs-Lab/l
 
 The local `vmmu_vn` task uses the Vietnamese prompts from `anvo25/vmmu`
 and the generic scoring rules from [VMMU](https://github.com/vytuongdang/VMMU/blob/af08075/src/result.py).
-It omits provider-specific Claude and Gemini parsing. The 256-token
+It omits provider-specific Claude and Gemini parsing. The 1024-token
 generation limit is a local choice. Scores are fractions from 0 to 1.
 
 In `pyproject.toml`, W&B 0.32.0 replaces 0.25.0 to allow Protobuf 7,
