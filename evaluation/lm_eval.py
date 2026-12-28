@@ -176,3 +176,18 @@ def evaluate(
         updated.write_text(json.dumps(results, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         updated.replace(report)
     print(f"Saved evaluation results to {report}")
+
+
+def main() -> None:
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("checkpoint", type=Path, help="Local checkpoint path")
+    EvalArgs.add_cli_args(parser)
+    args = parser.parse_args()
+    try:
+        evaluate_with_args(args.checkpoint.expanduser(), EvalArgs.from_cli_args(args))
+    except ValueError as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,3 @@
+include: vmmu_vn.yaml
+task: vmmu_vn_random_210
+test_split: random_subset_vqa
